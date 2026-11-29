@@ -5,6 +5,8 @@
 import { getUser, getHistory, getSettings, update, loadAll, saveAll, clearAll, pullAndMerge } from '../utils/storage.js';
 import { getLevelInfo, LEVELS, getWeeklyCount, getDisplayStreak } from '../utils/xp.js';
 import { getAuthUser, sendMagicLink, logout as authLogout, isSessionChecked, onAuthChange } from '../utils/auth.js';
+import { clearOnboardingComplete } from '../utils/onboarding.js';
+import { navigateTo } from '../lib/router.js';
 
 function renderAccountCard() {
   const authUser = getAuthUser();
@@ -19,7 +21,7 @@ function renderAccountCard() {
           <div class="auth-sync-status">Last synced: ${syncText}</div>
           <div class="flex gap-8 mt-12">
             <button class="btn btn-sm btn-secondary flex-1" data-action="sync-now">Sync now</button>
-            <button class="btn btn-sm btn-secondary flex-1" data-action="sign-out">Sign out</button>
+            <button class="btn btn-sm btn-secondary flex-1" id="profile-sign-out-btn" data-action="sign-out">Sign out</button>
           </div>
         </div>
       </div>`;
@@ -34,6 +36,11 @@ function renderAccountCard() {
           <button class="btn btn-sm btn-primary" data-action="send-magic-link">Send link</button>
         </div>
         <div class="auth-status" id="auth-status"></div>
+        <div class="mt-8">
+          <button class="btn btn-sm btn-ghost" type="button" id="profile-view-tour-btn" data-action="open-onboarding">
+            View app tour
+          </button>
+        </div>
       </div>
     </div>`;
 }
@@ -260,14 +267,16 @@ export function renderProfile(container) {
     } else if (type === 'sync-now') {
       handleSyncNow(container);
     } else if (type === 'sign-out') {
-      handleSignOut(container);
+      handleSignOut();
+    } else if (type === 'open-onboarding') {
+      navigateTo('onboarding', { step: 'slides', slideIndex: 0 });
     }
   };
 }
 
 async function handleSendLink(container) {
-  const emailInput = document.getElementById('auth-email');
-  const statusEl = document.getElementById('auth-status');
+  const emailInput = container.querySelector('#auth-email') || document.getElementById('auth-email');
+  const statusEl = container.querySelector('#auth-status') || document.getElementById('auth-status');
   const email = emailInput?.value?.trim();
   if (!email) {
     if (statusEl) statusEl.textContent = 'Please enter your email';
@@ -299,9 +308,13 @@ async function handleSyncNow(container) {
   }
 }
 
-async function handleSignOut(container) {
+async function handleSignOut() {
   await authLogout();
-  renderProfile(container);
+  try {
+    localStorage.removeItem('speakez_last_sync');
+  } catch { /* ignore */ }
+  clearOnboardingComplete();
+  navigateTo('onboarding', { step: 'auth', mode: 'signin' });
 }
 
 function exportData() {

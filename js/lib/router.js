@@ -12,8 +12,13 @@ let cleanupFns = {};
 
 export function initRouter({ screenMap, onHeaderUpdate, cleanups }) {
   screens = screenMap;
+  currentScreen = null;
   headerUpdateFn = onHeaderUpdate || null;
   cleanupFns = cleanups || {};
+}
+
+export function getCurrentScreen() {
+  return currentScreen;
 }
 
 export function navigateTo(screen, data = {}) {
@@ -55,28 +60,40 @@ export function navigateTo(screen, data = {}) {
       }
     };
     document.body.classList.remove('chrome-hidden');
-    document.querySelector('.header').style.display = '';
-    document.querySelector('.bottom-nav').style.display = '';
+    const headerEl = document.querySelector('.header');
+    const navEl = document.querySelector('.bottom-nav');
+    if (headerEl) headerEl.style.display = '';
+    if (navEl) navEl.style.display = '';
     return;
   }
 
   if (headerUpdateFn) headerUpdateFn();
   updateNav(screen);
 
-  const hideChrome = ['active-workout', 'workout-complete', 'scenario-practice', 'interview-practice'].includes(screen);
+  const hideChrome = [
+    'onboarding',
+    'active-workout',
+    'workout-complete',
+    'scenario-practice',
+    'interview-practice',
+  ].includes(screen);
   document.body.classList.toggle('chrome-hidden', hideChrome);
-  document.querySelector('.header').style.display = hideChrome ? 'none' : '';
-  document.querySelector('.bottom-nav').style.display = hideChrome ? 'none' : '';
+  const headerEl = document.querySelector('.header');
+  const navEl = document.querySelector('.bottom-nav');
+  if (headerEl) headerEl.style.display = hideChrome ? 'none' : '';
+  if (navEl) navEl.style.display = hideChrome ? 'none' : '';
 }
 
 function updateNav(screen) {
   const screenToTab = {
+    'onboarding': null,
     'home': 'home',
     'workouts': 'home',
     'workout-detail': 'home',
     'active-workout': null,
     'workout-complete': null,
     'history': 'performance',
+    'performance': 'performance',
     'exercises': 'home',
     'profile': 'profile',
     'scenarios': 'scenarios',
@@ -93,7 +110,9 @@ function updateNav(screen) {
     'isolation': 'home',
   };
 
-  const activeTab = screenToTab[screen] || 'home';
+  const activeTab = Object.prototype.hasOwnProperty.call(screenToTab, screen)
+    ? screenToTab[screen]
+    : 'home';
   document.querySelectorAll('.nav-item').forEach(item => {
     const isActive = item.dataset.tab === activeTab;
     item.classList.toggle('active', isActive);

@@ -3,7 +3,8 @@
  * Registers screens with the router and boots the app.
  */
 
-import { initRouter, navigateTo } from './lib/router.js';
+import { initRouter, navigateTo, getCurrentScreen } from './lib/router.js';
+import { renderOnboarding, cleanupOnboarding } from './screens/onboarding.js';
 import { renderHome } from './screens/home.js';
 import { renderWorkouts, renderWorkoutDetail } from './screens/workouts.js';
 import { renderActiveWorkout, cleanupActiveWorkout } from './screens/active-workout.js';
@@ -26,15 +27,22 @@ import { renderInterviewHistory } from './screens/interview-history.js';
 import { renderIsolation, cleanupIsolation } from './screens/isolation.js';
 import { loadAll, getUser, pullAndMerge } from './utils/storage.js';
 import { getLevelInfo, getDisplayStreak } from './utils/xp.js';
-import { checkSession, isAuthenticated } from './utils/auth.js';
+import { checkSession, isAuthenticated, resetAuthState, syncAuthFromStorage } from './utils/auth.js';
+import {
+  resolveBootRoute,
+  isOnboardingComplete,
+  markOnboardingComplete,
+} from './utils/onboarding.js';
 import { initViewport } from './ui/viewport.js';
 
-function init() {
+export function init() {
   initViewport();
   loadAll();
+  syncAuthFromStorage();
 
   initRouter({
     screenMap: {
+      'onboarding': renderOnboarding,
       'home': renderHome,
       'workouts': renderWorkouts,
       'workout-detail': renderWorkoutDetail,
@@ -58,6 +66,7 @@ function init() {
       'isolation': renderIsolation,
     },
     cleanups: {
+      'onboarding': cleanupOnboarding,
       'active-workout': cleanupActiveWorkout,
       'scenario-practice': cleanupScenarioPractice,
       'interview-practice': cleanupInterviewPractice,
@@ -68,48 +77,53 @@ function init() {
   });
 
   // Bottom nav
+  const tabMap = {
+    home: 'home',
+    tracks: 'tracks',
+    performance: 'performance',
+    scenarios: 'scenarios',
+    'interview-setup': 'interview-setup',
+    profile: 'profile',
+  };
   document.querySelectorAll('.nav-item').forEach(item => {
-    item.addEventListener('click', () => {
+    item.onclick = () => {
       const tab = item.dataset.tab;
-      const tabMap = {
-        home: 'home',
-        tracks: 'tracks',
-        performance: 'performance',
-        scenarios: 'scenarios',
-        'interview-setup': 'interview-setup',
-        profile: 'profile',
-      };
       if (tabMap[tab]) navigateTo(tabMap[tab]);
-    });
+    };
   });
 
-  // Handle ?auth=success redirect from magic link
   const params = new URLSearchParams(window.location.search);
   const authParam = params.get('auth');
-  if (authParam) {
-    // Clear the URL param
-    window.history.replaceState({}, '', window.location.pathname);
-    if (authParam === 'success') {
-      // Auth succeeded — check session and do full sync
-      checkSession().then(() => {
-        if (isAuthenticated()) {
-          pullAndMerge().then(() => {
-            navigateTo('profile');
-            updateHeader();
-          });
-        }
-      });
-    }
-  } else {
-    // Normal boot — check session in background, sync if authenticated
-    checkSession().then(() => {
-      if (isAuthenticated()) {
-        pullAndMerge().then(() => updateHeader());
-      }
-    });
+  const boot = resolveBootRoute({
+    authParam,
+    authenticated: isAuthenticated(),
+    onboardingDone: isOnboardingComplete(),
+  });
+
+  if (boot.clearUrlAuth) {
+    window.history.replaceState({}, '', window.location.pathname + (window.location.hash || ''));
+  }
+  if (boot.markDone) {
+    markOnboardingComplete();
+  }
+  if (boot.forceFreshSessionCheck) {
+    resetAuthState();
   }
 
-  navigateTo('home');
+  navigateTo(boot.screen, boot.data);
+
+  // Verify session with server in background; auto-bypass onboarding if active cookie exists
+  return checkSession().then(async () => {
+    if (isAuthenticated()) {
+      markOnboardingComplete();
+      await pullAndMerge();
+      updateHeader();
+      const activeScreen = getCurrentScreen();
+      if (activeScreen === 'onboarding' || activeScreen === 'home') {
+        navigateTo('home');
+      }
+    }
+  });
 }
 
 function updateHeader() {
@@ -126,8 +140,10 @@ function updateHeader() {
   if (levelEl) levelEl.textContent = `LVL ${level.level}`;
 }
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', init);
-} else {
-  init();
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
 }

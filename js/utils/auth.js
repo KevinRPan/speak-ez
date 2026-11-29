@@ -10,10 +10,17 @@ let _currentUser = null;
 let _checked = false;
 
 // Initialize from localStorage so getAuthUser() returns immediately on load
-try {
-  const cached = localStorage.getItem(AUTH_CACHE_KEY);
-  if (cached) _currentUser = JSON.parse(cached);
-} catch { /* ignore corrupt cache */ }
+export function syncAuthFromStorage() {
+  try {
+    const cached = localStorage.getItem(AUTH_CACHE_KEY);
+    _currentUser = cached ? JSON.parse(cached) : null;
+  } catch {
+    _currentUser = null;
+  }
+  return _currentUser;
+}
+
+syncAuthFromStorage();
 
 /** Check if there's a valid session cookie. Non-blocking, caches result. */
 export async function checkSession() {
@@ -48,8 +55,18 @@ export async function sendMagicLink(email) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email }),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to send link');
+  let data = {};
+  try {
+    data = await res.json();
+  } catch {
+    // Non-JSON response (e.g. static dev server without Pages Functions)
+  }
+  if (!res.ok) {
+    const fallback = res.status === 404
+      ? 'Cloud sign-in is unavailable offline. You can continue offline on this device.'
+      : 'Failed to send link';
+    throw new Error(data.error || fallback);
+  }
   return data;
 }
 
@@ -65,7 +82,9 @@ export async function logout() {
   }
   _currentUser = null;
   _checked = false;
-  localStorage.removeItem(AUTH_CACHE_KEY);
+  try {
+    localStorage.removeItem(AUTH_CACHE_KEY);
+  } catch { /* ignore */ }
 }
 
 /** Get cached user (null if not signed in or not yet checked) */
