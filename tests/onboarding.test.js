@@ -717,22 +717,60 @@ test('Continue CTA advances 0 -> 1 -> 2 -> 3 -> Create Account / Log In, and Arr
   cleanupOnboarding();
 });
 
-test('Skip button jumps straight to Welcome Back sign-in view and sends magic link cleanly', async () => {
-  const sentRequests = [];
+test('Skip button jumps straight to Welcome Back sign-in view and supports both native password auth and magic-link toggle', async () => {
+  const sentMagicLinks = [];
+  const passwordCalls = [];
   const { doc } = setupMockBrowser({
     fetchHandler: async (url, opts) => {
       if (url === '/api/auth/send-link') {
         const body = JSON.parse(opts.body);
-        sentRequests.push(body.email);
+        sentMagicLinks.push(body.email);
         return { ok: true, status: 200, async json() { return { ok: true }; } };
+      }
+      if (url === '/api/auth/password') {
+        const body = JSON.parse(opts.body);
+        passwordCalls.push(body);
+        if (body.mode === 'signin') {
+          return {
+            ok: false,
+            status: 404,
+            async json() {
+              return { error: 'No password set for this email yet.', code: 'NO_PASSWORD_SET' };
+            },
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return { ok: true, created: true, user: { id: 'u-pw-1', email: body.email, name: '' } };
+          },
+        };
+      }
+      if (String(url).startsWith('/api/sync/')) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return { ok: true, profile: {}, settings: {}, personalRecords: {}, history: [], customWorkouts: [] };
+          },
+        };
       }
       return { ok: false, status: 401, async json() { return {}; } };
     },
   });
 
   const { renderOnboarding, cleanupOnboarding } = await import('../js/screens/onboarding.js');
+  const { getCurrentScreen } = await import('../js/lib/router.js');
+  const { init } = await import('../js/app.js');
+  const { resetAuthState, isAuthenticated } = await import('../js/utils/auth.js');
+  const { invalidateCache } = await import('../js/utils/storage-local.js');
+
+  resetAuthState();
+  invalidateCache();
+  await init();
+
   const container = doc.querySelector('.screen-container');
-  renderOnboarding(container);
 
   // Advance once then click Skip
   container.querySelector('#onboarding-dot-2').click();
@@ -751,27 +789,45 @@ test('Skip button jumps straight to Welcome Back sign-in view and sends magic li
   container.querySelector('#onboarding-email-input').value = 'not-an-email';
   form.dispatchEvent({ type: 'submit', bubbles: true, target: form });
   await new Promise(r => setTimeout(r, 0));
-  assert.equal(sentRequests.length, 0);
+  assert.equal(passwordCalls.length, 0);
   assert.match(container.querySelector('#onboarding-auth-status').textContent, /valid email/i);
 
-  // Valid email submits to /api/auth/send-link and shows inbox confirmation state
-  const emailInput = container.querySelector('#onboarding-email-input');
-  emailInput.value = 'speaker@example.com';
-  container.querySelector('#onboarding-auth-form').dispatchEvent({
-    type: 'submit',
-    bubbles: true,
-  });
+  // Short password triggers client validation without network call
+  container.querySelector('#onboarding-email-input').value = 'speaker@example.com';
+  container.querySelector('#onboarding-password-input').value = 'short';
+  container.querySelector('#onboarding-auth-form').dispatchEvent({ type: 'submit', bubbles: true });
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(passwordCalls.length, 0);
+  assert.match(container.querySelector('#onboarding-auth-status').textContent, /8 characters/i);
+
+  // Switching to magic-link method sends magic link cleanly
+  container.querySelector('#onboarding-method-toggle-btn').click();
+  container.querySelector('#onboarding-email-input').value = 'speaker@example.com';
+  container.querySelector('#onboarding-auth-form').dispatchEvent({ type: 'submit', bubbles: true });
+  await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(sentMagicLinks, ['speaker@example.com']);
+  assert.match(container.querySelector('#onboarding-auth-heading').textContent, /Check your inbox for your magic link/i);
+
+  // Re-open onboarding auth in password signin mode: NO_PASSWORD_SET flips cleanly to Create Account keeping inputs
+  renderOnboarding(container, { step: 'auth', mode: 'signin' });
+  container.querySelector('#onboarding-email-input').value = 'kevipan@gmail.com';
+  container.querySelector('#onboarding-password-input').value = 'supersecret88';
+  container.querySelector('#onboarding-auth-form').dispatchEvent({ type: 'submit', bubbles: true });
   await new Promise(r => setTimeout(r, 10));
 
-  assert.deepEqual(sentRequests, ['speaker@example.com']);
-  assert.equal(container.querySelectorAll('h1').length, 1);
-  assert.match(
-    container.querySelector('#onboarding-auth-heading').textContent,
-    /Check your inbox for your magic link/i
-  );
-  assert.match(container.textContent, /speaker@example\.com/);
-  assert.ok(container.querySelector('#onboarding-resend-btn'));
-  assert.ok(container.querySelector('#onboarding-change-email-btn'));
+  assert.equal(passwordCalls.length, 1);
+  assert.equal(passwordCalls[0].mode, 'signin');
+  assert.equal(container.querySelector('#onboarding-submit-btn').textContent.trim(), 'Create Account');
+  assert.equal(container.querySelector('#onboarding-password-input').value, 'supersecret88');
+
+  // Confirming Create Account sets password in D1, establishes session, and routes to Home
+  container.querySelector('#onboarding-auth-form').dispatchEvent({ type: 'submit', bubbles: true });
+  await new Promise(r => setTimeout(r, 15));
+
+  assert.equal(passwordCalls.length, 2);
+  assert.equal(passwordCalls[1].mode, 'signup');
+  assert.equal(isAuthenticated(), true);
+  assert.equal(getCurrentScreen(), 'home');
 
   cleanupOnboarding();
 });

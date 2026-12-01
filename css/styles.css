@@ -1843,6 +1843,12 @@ body.chrome-hidden .screen-container:has(.fills-viewport) {
   align-items: center;
 }
 
+.auth-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .auth-form .btn {
   white-space: nowrap;
   flex-shrink: 0;
@@ -5608,7 +5614,8 @@ body.chrome-hidden .screen-container:has(.fills-viewport) {
   color: var(--text-secondary);
 }
 
-.onboarding-email-input {
+.onboarding-email-input,
+.onboarding-password-input {
   margin-bottom: 4px;
 }
 
@@ -5630,6 +5637,20 @@ body.chrome-hidden .screen-container:has(.fills-viewport) {
 
 .onboarding-mode-toggle:active {
   color: var(--text);
+}
+
+.onboarding-method-toggle {
+  margin-top: 4px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  padding: 4px 8px;
+  border-radius: var(--radius-xs);
+  transition: color 0.15s;
+}
+
+.onboarding-method-toggle:active {
+  color: var(--text-secondary);
 }
 
 .onboarding-inbox-actions {

@@ -4,8 +4,8 @@
 
 import { getUser, getHistory, getSettings, update, loadAll, saveAll, clearAll, pullAndMerge } from '../utils/storage.js';
 import { getLevelInfo, LEVELS, getWeeklyCount, getDisplayStreak } from '../utils/xp.js';
-import { getAuthUser, sendMagicLink, logout as authLogout, isSessionChecked, onAuthChange } from '../utils/auth.js';
-import { clearOnboardingComplete } from '../utils/onboarding.js';
+import { getAuthUser, authenticateWithPassword, logout as authLogout, isSessionChecked, onAuthChange } from '../utils/auth.js';
+import { clearOnboardingComplete, markOnboardingComplete } from '../utils/onboarding.js';
 import { navigateTo } from '../lib/router.js';
 
 function renderAccountCard() {
@@ -30,10 +30,14 @@ function renderAccountCard() {
     <div class="card mb-16" id="account-card">
       <div class="label mb-12">Account</div>
       <div class="auth-signed-out">
-        <div class="auth-prompt">Sign in to sync across devices</div>
-        <div class="auth-form">
-          <input type="email" class="auth-input" id="auth-email" placeholder="you@email.com" autocomplete="email" />
-          <button class="btn btn-sm btn-primary" data-action="send-magic-link">Send link</button>
+        <div class="auth-prompt">Sign in or create an account to sync across devices</div>
+        <div class="auth-form-stack">
+          <input type="email" class="auth-input" id="auth-email" placeholder="you@email.com" autocomplete="email" inputmode="email" />
+          <input type="password" class="auth-input" id="auth-password" placeholder="Password (8+ characters)" autocomplete="current-password" minlength="8" />
+          <div class="flex gap-8">
+            <button class="btn btn-sm btn-primary flex-1" type="button" data-action="password-signin">Sign in</button>
+            <button class="btn btn-sm btn-secondary flex-1" type="button" data-action="password-signup">Create account</button>
+          </div>
         </div>
         <div class="auth-status" id="auth-status"></div>
         <div class="mt-8">
@@ -262,8 +266,10 @@ export function renderProfile(container) {
       store.settings.interviewLevel = store.settings.interviewLevel === level ? '' : level;
       saveAll(store);
       renderProfile(container);
-    } else if (type === 'send-magic-link') {
-      handleSendLink(container);
+    } else if (type === 'password-signin') {
+      handlePasswordAuth(container, 'signin');
+    } else if (type === 'password-signup') {
+      handlePasswordAuth(container, 'signup');
     } else if (type === 'sync-now') {
       handleSyncNow(container);
     } else if (type === 'sign-out') {
@@ -274,24 +280,41 @@ export function renderProfile(container) {
   };
 }
 
-async function handleSendLink(container) {
+async function handlePasswordAuth(container, mode) {
   const emailInput = container.querySelector('#auth-email') || document.getElementById('auth-email');
+  const passwordInput = container.querySelector('#auth-password') || document.getElementById('auth-password');
   const statusEl = container.querySelector('#auth-status') || document.getElementById('auth-status');
-  const email = emailInput?.value?.trim();
+  const email = emailInput?.value?.trim() || '';
+  const password = passwordInput?.value || '';
+
   if (!email) {
-    if (statusEl) statusEl.textContent = 'Please enter your email';
+    if (statusEl) {
+      statusEl.textContent = 'Please enter your email address.';
+      statusEl.className = 'auth-status auth-status-error';
+    }
     return;
   }
-  if (statusEl) statusEl.textContent = 'Sending...';
-  try {
-    await sendMagicLink(email);
+  if (password.length < 8) {
     if (statusEl) {
-      statusEl.textContent = `Check your email! Link sent to ${email}`;
-      statusEl.className = 'auth-status auth-status-success';
+      statusEl.textContent = 'Password must be at least 8 characters.';
+      statusEl.className = 'auth-status auth-status-error';
     }
+    return;
+  }
+
+  if (statusEl) {
+    statusEl.textContent = mode === 'signup' ? 'Creating account & syncing...' : 'Signing in & syncing...';
+    statusEl.className = 'auth-status';
+  }
+
+  try {
+    await authenticateWithPassword(email, password, mode);
+    markOnboardingComplete();
+    await pullAndMerge({ forcePush: true });
+    navigateTo('profile');
   } catch (err) {
     if (statusEl) {
-      statusEl.textContent = err.message || 'Failed to send link';
+      statusEl.textContent = err.message || 'Sign-in failed.';
       statusEl.className = 'auth-status auth-status-error';
     }
   }
@@ -302,7 +325,7 @@ async function handleSyncNow(container) {
   if (syncBtn) syncBtn.textContent = 'Syncing...';
   try {
     await pullAndMerge({ forcePush: true });
-    renderProfile(container);
+    navigateTo('profile');
   } catch {
     if (syncBtn) syncBtn.textContent = 'Sync failed';
   }

@@ -7,6 +7,7 @@
 const PUBLIC_PATHS = [
   '/api/auth/send-link',
   '/api/auth/verify',
+  '/api/auth/password',
   '/api/auth/status',
   '/api/feedback',
   '/api/interview-qa',

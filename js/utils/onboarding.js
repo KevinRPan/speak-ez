@@ -167,13 +167,16 @@ export function createOnboardingState(initial = {}, slideCount = ONBOARDING_SLID
   const slideIndex = Math.min(maxIndex, Math.max(0, rawIndex));
   const step = initial.step === 'auth' ? 'auth' : 'slides';
   const mode = initial.mode === 'signin' ? 'signin' : 'signup';
+  const authMethod = initial.authMethod === 'magic-link' ? 'magic-link' : 'password';
 
   return {
     step,
     slideIndex,
     slideCount,
     mode,
+    authMethod,
     email: typeof initial.email === 'string' ? initial.email : '',
+    password: typeof initial.password === 'string' ? initial.password : '',
     sentEmail: '',
     sending: false,
     statusMessage: '',

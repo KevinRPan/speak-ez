@@ -70,6 +70,39 @@ export async function sendMagicLink(email) {
   return data;
 }
 
+/** Sign in or register directly with email + password via Cloudflare D1 */
+export async function authenticateWithPassword(email, password, mode = 'signin') {
+  const res = await fetch('/api/auth/password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({ email, password, mode }),
+  });
+  let data = {};
+  try {
+    data = await res.json();
+  } catch {
+    // Non-JSON response (e.g. static dev server without Pages Functions)
+  }
+  if (!res.ok) {
+    const fallback = res.status === 404 && !data.code
+      ? 'Cloud sign-in is unavailable offline. You can continue offline on this device.'
+      : 'Sign-in failed';
+    const err = new Error(data.error || fallback);
+    if (data.code) err.code = data.code;
+    throw err;
+  }
+  if (data.user) {
+    _currentUser = data.user;
+    _checked = true;
+    try {
+      localStorage.setItem(AUTH_CACHE_KEY, JSON.stringify(data.user));
+    } catch { /* ignore */ }
+    _notifyListeners();
+  }
+  return data;
+}
+
 /** Log out — clear server session and local state */
 export async function logout() {
   try {

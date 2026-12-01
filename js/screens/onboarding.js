@@ -7,7 +7,8 @@
  */
 
 import { navigateTo } from '../lib/router.js';
-import { sendMagicLink } from '../utils/auth.js';
+import { sendMagicLink, authenticateWithPassword } from '../utils/auth.js';
+import { pullAndMerge } from '../utils/storage.js';
 import {
   ONBOARDING_SLIDES,
   createOnboardingState,
@@ -18,6 +19,7 @@ import {
 } from '../utils/onboarding.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MIN_PASSWORD_LEN = 8;
 
 let _keydownHandler = null;
 let _scrollResetTimer = null;
@@ -269,17 +271,25 @@ function renderAuthView(state) {
     `;
   }
 
+  const isMagicLink = state.authMethod === 'magic-link';
   const kicker = isSignIn ? 'Sign In' : 'Account & Cloud Sync';
   const heading = isSignIn ? 'Welcome back' : 'Create your account or log in';
   const subtitle = isSignIn
     ? 'Welcome back — sign in to sync your workouts & streaks.'
-    : 'Enter your email for a one-tap magic link. No password needed—your streaks, personal records, and session history sync automatically.';
-  const submitLabel = state.sending
-    ? 'Sending magic link...'
-    : (isSignIn ? 'Send Sign-In Link' : 'Send Magic Link');
+    : (isMagicLink
+        ? 'Enter your email for a one-tap magic link. Your streaks, personal records, and session history sync automatically.'
+        : 'Create an account with your email and password—your streaks, personal records, and session history sync automatically across devices.');
+  const submitLabel = isMagicLink
+    ? (state.sending ? 'Sending magic link...' : (isSignIn ? 'Send Sign-In Link' : 'Send Magic Link'))
+    : (state.sending
+        ? (isSignIn ? 'Signing in...' : 'Creating account...')
+        : (isSignIn ? 'Sign In' : 'Create Account'));
   const toggleLabel = isSignIn
     ? 'New to Speak-EZ? Create an account'
     : 'Already have an account? Sign in';
+  const methodToggleLabel = isMagicLink
+    ? 'Use email & password instead'
+    : 'Prefer an email sign-in link?';
 
   return `
     <section class="onboarding-screen onboarding-screen--auth" aria-labelledby="onboarding-auth-heading">
@@ -305,7 +315,7 @@ function renderAuthView(state) {
           <ul class="onboarding-perks">
             <li><span class="onboarding-perk-check" aria-hidden="true">✓</span> Sync streaks, XP, and personal records across phone and web</li>
             <li><span class="onboarding-perk-check" aria-hidden="true">✓</span> Back up workout logs, Isolation takes, and track evaluations</li>
-            <li><span class="onboarding-perk-check" aria-hidden="true">✓</span> Passwordless magic link—one tap from your inbox</li>
+            <li><span class="onboarding-perk-check" aria-hidden="true">✓</span> ${isMagicLink ? 'Passwordless magic link—one tap from your inbox' : 'Instant sign-in—no waiting on inbox links'}</li>
           </ul>
         ` : ''}
 
@@ -323,6 +333,21 @@ function renderAuthView(state) {
             ${state.sending ? 'disabled' : ''}
             required
           />
+          ${!isMagicLink ? `
+            <label class="onboarding-field-label" for="onboarding-password-input">Password</label>
+            <input
+              type="password"
+              class="form-input onboarding-password-input"
+              id="onboarding-password-input"
+              name="password"
+              placeholder="${isSignIn ? 'Enter your password' : 'At least 8 characters'}"
+              autocomplete="${isSignIn ? 'current-password' : 'new-password'}"
+              minlength="8"
+              value="${esc(state.password)}"
+              ${state.sending ? 'disabled' : ''}
+              required
+            />
+          ` : ''}
           <button
             type="submit"
             class="btn btn-primary btn-block onboarding-cta"
@@ -344,6 +369,11 @@ function renderAuthView(state) {
           <button type="button" class="onboarding-mode-toggle" id="onboarding-mode-toggle-btn">
             ${esc(toggleLabel)}
           </button>
+          <div>
+            <button type="button" class="onboarding-method-toggle" id="onboarding-method-toggle-btn">
+              ${esc(methodToggleLabel)}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -415,12 +445,15 @@ export function renderOnboarding(container, initialData = {}) {
     }
   }
 
-  async function submitEmail(rawEmail) {
+  async function submitAuth(rawEmail, rawPassword) {
     const email = String(rawEmail ?? '').trim();
+    const password = typeof rawPassword === 'string' ? rawPassword : '';
+
     if (!email || !EMAIL_RE.test(email)) {
       state = {
         ...state,
         email,
+        password,
         statusMessage: 'Please enter a valid email address.',
         statusTone: 'error',
       };
@@ -429,9 +462,23 @@ export function renderOnboarding(container, initialData = {}) {
       return;
     }
 
+    if (state.authMethod === 'password' && password.length < MIN_PASSWORD_LEN) {
+      state = {
+        ...state,
+        email,
+        password,
+        statusMessage: `Password must be at least ${MIN_PASSWORD_LEN} characters.`,
+        statusTone: 'error',
+      };
+      mount();
+      container.querySelector('#onboarding-password-input')?.focus?.();
+      return;
+    }
+
     state = {
       ...state,
       email,
+      password,
       sending: true,
       statusMessage: '',
       statusTone: '',
@@ -439,21 +486,54 @@ export function renderOnboarding(container, initialData = {}) {
     };
     mount();
 
+    if (state.authMethod === 'magic-link') {
+      try {
+        await sendMagicLink(email);
+        state = {
+          ...state,
+          sending: false,
+          sentEmail: email,
+          statusMessage: '',
+          statusTone: '',
+        };
+        mount();
+      } catch (err) {
+        state = {
+          ...state,
+          sending: false,
+          statusMessage: err?.message || 'Failed to send magic link.',
+          statusTone: 'error',
+        };
+        mount();
+      }
+      return;
+    }
+
     try {
-      await sendMagicLink(email);
-      state = {
-        ...state,
-        sending: false,
-        sentEmail: email,
-        statusMessage: '',
-        statusTone: '',
-      };
-      mount();
+      await authenticateWithPassword(email, password, state.mode);
+      markOnboardingComplete();
+      try {
+        await pullAndMerge({ forcePush: true });
+      } catch {
+        // Offline / sync error should never block entering Home
+      }
+      navigateTo('home');
     } catch (err) {
+      if (err?.code === 'NO_PASSWORD_SET' && state.mode === 'signin') {
+        state = {
+          ...state,
+          mode: 'signup',
+          sending: false,
+          statusMessage: 'No password set for this email yet — tap Create Account to save this password and sync.',
+          statusTone: '',
+        };
+        mount();
+        return;
+      }
       state = {
         ...state,
         sending: false,
-        statusMessage: err?.message || 'Failed to send magic link.',
+        statusMessage: err?.message || 'Sign-in failed.',
         statusTone: 'error',
       };
       mount();
@@ -555,12 +635,20 @@ export function renderOnboarding(container, initialData = {}) {
       });
     }
 
+    const passwordInput = container.querySelector('#onboarding-password-input');
+    if (passwordInput) {
+      passwordInput.addEventListener('input', () => {
+        state.password = passwordInput.value;
+      });
+    }
+
     const form = container.querySelector('#onboarding-auth-form');
     if (form) {
       form.addEventListener('submit', (e) => {
         e.preventDefault();
-        const val = container.querySelector('#onboarding-email-input')?.value ?? state.email;
-        submitEmail(val);
+        const emailVal = container.querySelector('#onboarding-email-input')?.value ?? state.email;
+        const pwdVal = container.querySelector('#onboarding-password-input')?.value ?? state.password;
+        submitAuth(emailVal, pwdVal);
       });
     }
 
@@ -570,6 +658,20 @@ export function renderOnboarding(container, initialData = {}) {
         state = {
           ...state,
           mode: state.mode === 'signin' ? 'signup' : 'signin',
+          statusMessage: '',
+          statusTone: '',
+          authError: '',
+        };
+        mount();
+      });
+    }
+
+    const methodToggleBtn = container.querySelector('#onboarding-method-toggle-btn');
+    if (methodToggleBtn) {
+      methodToggleBtn.addEventListener('click', () => {
+        state = {
+          ...state,
+          authMethod: state.authMethod === 'magic-link' ? 'password' : 'magic-link',
           statusMessage: '',
           statusTone: '',
           authError: '',

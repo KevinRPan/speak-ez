@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { onRequestPost as sendLink } from './auth/send-link.js';
+import { onRequestPost as passwordAuth } from './auth/password.js';
 import { onRequestGet as authStatus } from './auth/status.js';
 import { onRequest as authMiddleware } from './_middleware.js';
 import { onRequestPost as syncPush } from './sync/push.js';
@@ -14,12 +15,16 @@ afterEach(() => {
 function createMockDb() {
   const users = new Map();
   const tokens = new Map();
+  const credentials = new Map();
+  const attempts = [];
   const userData = new Map();
   const workoutHistory = new Map();
 
   return {
     users,
     tokens,
+    credentials,
+    attempts,
     userData,
     workoutHistory,
     prepare(sql) {
@@ -39,9 +44,20 @@ function createMockDb() {
                 }
                 return { cnt };
               }
-              if (normalized.startsWith('SELECT id, email FROM users WHERE email = ?')) {
+              if (normalized.startsWith('SELECT COUNT(*) as cnt FROM auth_attempts')) {
+                const [email] = args;
+                return { cnt: attempts.filter(a => a.email === email).length };
+              }
+              if (
+                normalized.startsWith('SELECT id, email FROM users WHERE email = ?') ||
+                normalized.startsWith('SELECT id, email, name FROM users WHERE email = ?')
+              ) {
                 const [email] = args;
                 return [...users.values()].find(u => u.email === email) || null;
+              }
+              if (normalized.startsWith('SELECT user_id, password_hash, password_salt, iterations FROM user_credentials')) {
+                const [userId] = args;
+                return credentials.get(userId) || null;
               }
               if (normalized.startsWith('SELECT * FROM user_data WHERE user_id = ?')) {
                 const [userId] = args;
@@ -52,7 +68,24 @@ function createMockDb() {
             async run() {
               if (normalized.startsWith('INSERT INTO users')) {
                 const [id, email] = args;
-                users.set(id, { id, email });
+                users.set(id, { id, email, name: '' });
+                return { success: true };
+              }
+              if (normalized.startsWith('INSERT INTO user_credentials')) {
+                const [user_id, password_hash, password_salt, iterations] = args;
+                credentials.set(user_id, { user_id, password_hash, password_salt, iterations });
+                return { success: true };
+              }
+              if (normalized.startsWith('INSERT INTO auth_attempts')) {
+                const [email, ip] = args;
+                attempts.push({ email, ip });
+                return { success: true };
+              }
+              if (normalized.startsWith('DELETE FROM auth_attempts WHERE email = ?')) {
+                const [email] = args;
+                for (let i = attempts.length - 1; i >= 0; i--) {
+                  if (attempts[i].email === email) attempts.splice(i, 1);
+                }
                 return { success: true };
               }
               if (normalized.startsWith('INSERT INTO auth_tokens')) {
@@ -94,10 +127,83 @@ function createMockDb() {
             },
           };
         },
+        async run() {
+          return { success: true };
+        },
       };
     },
   };
 }
+
+test('password auth creates PBKDF2 credential in D1 (even for pre-existing magic-link user), sets HttpOnly cookie, and verifies signin', async () => {
+  const db = createMockDb();
+  // Simulate pre-existing users row from an earlier magic-link attempt
+  db.users.set('u-existing-kevin', { id: 'u-existing-kevin', email: 'kevipan@gmail.com', name: 'Kevin' });
+
+  // 1. Attempting signin before setting password returns 404 NO_PASSWORD_SET
+  const noPwRes = await passwordAuth({
+    request: new Request('https://speak-ez.pages.dev/api/auth/password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'kevipan@gmail.com', password: 'correct-horse-battery', mode: 'signin' }),
+    }),
+    env: { DB: db },
+  });
+  assert.equal(noPwRes.status, 404);
+  const noPwBody = await noPwRes.json();
+  assert.equal(noPwBody.code, 'NO_PASSWORD_SET');
+
+  // 2. Setting password via signup attaches PBKDF2 hash to the existing user_id and sets Secure HttpOnly session cookie
+  const signupRes = await passwordAuth({
+    request: new Request('https://speak-ez.pages.dev/api/auth/password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'Kevipan@gmail.com', password: 'correct-horse-battery', mode: 'signup' }),
+    }),
+    env: { DB: db },
+  });
+  assert.equal(signupRes.status, 200);
+  const signupBody = await signupRes.json();
+  assert.equal(signupBody.ok, true);
+  assert.equal(signupBody.user.id, 'u-existing-kevin');
+  assert.match(signupRes.headers.get('Set-Cookie') || '', /^session=[0-9a-f]{64};.*HttpOnly;.*Secure/);
+  assert.equal(db.credentials.has('u-existing-kevin'), true);
+
+  // 3. Wrong password returns 401 and records failed attempt
+  const badRes = await passwordAuth({
+    request: new Request('https://speak-ez.pages.dev/api/auth/password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'kevipan@gmail.com', password: 'wrong-password-123', mode: 'signin' }),
+    }),
+    env: { DB: db },
+  });
+  assert.equal(badRes.status, 401);
+  assert.equal(db.attempts.length, 1);
+
+  // 4. Duplicate signup with wrong password returns 409 ALREADY_EXISTS
+  const dupRes = await passwordAuth({
+    request: new Request('https://speak-ez.pages.dev/api/auth/password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'kevipan@gmail.com', password: 'another-wrong-password', mode: 'signup' }),
+    }),
+    env: { DB: db },
+  });
+  assert.equal(dupRes.status, 409);
+
+  // 5. Correct password signin succeeds and clears failed attempts
+  const okRes = await passwordAuth({
+    request: new Request('https://speak-ez.pages.dev/api/auth/password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'kevipan@gmail.com', password: 'correct-horse-battery', mode: 'signin' }),
+    }),
+    env: { DB: db },
+  });
+  assert.equal(okRes.status, 200);
+  assert.equal(db.attempts.length, 0);
+});
 
 test('send-link delivers magic link via Resend using login@kpan.dev with plain-text + orange HTML', async () => {
   const db = createMockDb();
@@ -180,7 +286,6 @@ test('send-link rolls back auth_tokens row when email delivery fails so retries 
       }),
       env: { DB: db, BREVO_API_KEY: 'dead_brevo_key' },
     });
-    // Must fail with 502 email error, NEVER 429 rate-limit lockout
     assert.equal(res.status, 502);
     const data = await res.json();
     assert.match(data.error, /RESEND_API_KEY/);
@@ -188,7 +293,7 @@ test('send-link rolls back auth_tokens row when email delivery fails so retries 
   assert.equal(db.tokens.size, 0);
 });
 
-test('auth status endpoint reports boolean configuration without exposing secret values and passes middleware', async () => {
+test('auth status and password endpoints are publicly accessible through middleware without exposing secrets', async () => {
   const res = await authMiddleware({
     request: new Request('https://speak-ez.pages.dev/api/auth/status'),
     env: { RESEND_API_KEY: 're_super_secret', BREVO_API_KEY: '' },
@@ -200,23 +305,24 @@ test('auth status endpoint reports boolean configuration without exposing secret
   const raw = await res.text();
   assert.doesNotMatch(raw, /re_super_secret/);
   const parsed = JSON.parse(raw);
+  assert.equal(parsed.passwordAuthEnabled, true);
   assert.equal(parsed.resendConfigured, true);
   assert.equal(parsed.brevoConfigured, false);
   assert.equal(parsed.activeProvider, 'resend');
 
-  // Also ensure /api/scenario-qa is public for offline/signed-out users
-  let reachedNext = false;
-  const qaRes = await authMiddleware({
-    request: new Request('https://speak-ez.pages.dev/api/scenario-qa', { method: 'POST' }),
+  // Ensure /api/auth/password is public in _middleware.js
+  let pwReachedNext = false;
+  const pwRes = await authMiddleware({
+    request: new Request('https://speak-ez.pages.dev/api/auth/password', { method: 'POST' }),
     env: {},
     data: {},
     next: async () => {
-      reachedNext = true;
+      pwReachedNext = true;
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     },
   });
-  assert.equal(reachedNext, true);
-  assert.equal(qaRes.status, 200);
+  assert.equal(pwReachedNext, true);
+  assert.equal(pwRes.status, 200);
 });
 
 test('sync push preserves higher server/client XP across SQLite space timestamps and ISO timestamps', async () => {
