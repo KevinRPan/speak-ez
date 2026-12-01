@@ -301,7 +301,7 @@ async function handleSyncNow(container) {
   const syncBtn = container.querySelector('[data-action="sync-now"]');
   if (syncBtn) syncBtn.textContent = 'Syncing...';
   try {
-    await pullAndMerge();
+    await pullAndMerge({ forcePush: true });
     renderProfile(container);
   } catch {
     if (syncBtn) syncBtn.textContent = 'Sync failed';

@@ -7,10 +7,12 @@
 const PUBLIC_PATHS = [
   '/api/auth/send-link',
   '/api/auth/verify',
+  '/api/auth/status',
   '/api/feedback',
   '/api/interview-qa',
   '/api/interview-drill-feedback',
   '/api/interview-video-feedback',
+  '/api/scenario-qa',
 ];
 
 export async function onRequest(context) {

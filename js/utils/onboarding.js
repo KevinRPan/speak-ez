@@ -76,10 +76,35 @@ export function mapAuthCallbackError(authParam) {
 }
 
 /**
- * Determine initial screen and side effects at app boot.
- * Active sessions and ?auth=success callbacks always bypass onboarding straight to home.
+ * Detect whether the device already holds local Speak-EZ training data
+ * (workouts, XP, streaks, PRs, custom workouts, or track/focus progress)
+ * so returning local users are never trapped in cold-start onboarding.
  */
-export function resolveBootRoute({ authParam = null, authenticated = false, onboardingDone = false } = {}) {
+export function hasLocalProgress(store) {
+  if (!store || typeof store !== 'object') return false;
+  if (Array.isArray(store.history) && store.history.length > 0) return true;
+  if ((Number(store.user?.xp) || 0) > 0) return true;
+  if ((Number(store.user?.streak) || 0) > 0) return true;
+  if (store.user?.lastPracticeDate) return true;
+  if (store.personalRecords && Object.keys(store.personalRecords).length > 0) return true;
+  if (Array.isArray(store.customWorkouts) && store.customWorkouts.length > 0) return true;
+  if (store.trackProgress && Object.keys(store.trackProgress).length > 0) return true;
+  if (store.practiceFocus?.courses && Object.keys(store.practiceFocus.courses).length > 0) return true;
+  if (Array.isArray(store.practiceFocus?.pins) && store.practiceFocus.pins.length > 0) return true;
+  return false;
+}
+
+/**
+ * Determine initial screen and side effects at app boot.
+ * Active sessions, ?auth=success callbacks, and existing local progress
+ * bypass cold-start onboarding straight to home.
+ */
+export function resolveBootRoute({
+  authParam = null,
+  authenticated = false,
+  onboardingDone = false,
+  hasLocalData = false,
+} = {}) {
   if (authParam === 'success') {
     return {
       screen: 'home',
@@ -114,12 +139,12 @@ export function resolveBootRoute({ authParam = null, authenticated = false, onbo
     };
   }
 
-  if (onboardingDone) {
+  if (onboardingDone || hasLocalData) {
     return {
       screen: 'home',
       data: {},
       clearUrlAuth: false,
-      markDone: false,
+      markDone: Boolean(hasLocalData && !onboardingDone),
       forceFreshSessionCheck: false,
     };
   }

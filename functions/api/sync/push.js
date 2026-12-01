@@ -38,13 +38,29 @@ export async function onRequestPost(context) {
       const serverPRs = JSON.parse(existing.personal_records || '{}');
       const serverCustom = JSON.parse(existing.custom_workouts || '[]');
 
-      // Last-write-wins for profile and settings
-      if (updatedAt && existing.updated_at && updatedAt > existing.updated_at) {
-        // Client is newer — use client values (already set above)
-      } else if (existing.updated_at) {
-        // Server is newer — keep server values
-        mergedProfile = serverProfile;
-        mergedSettings = serverSettings;
+      const clientMs = toEpochMs(updatedAt);
+      const serverMs = toEpochMs(existing.updated_at);
+      const clientIsNewer = clientMs > 0 && clientMs >= serverMs;
+
+      mergedProfile = clientIsNewer
+        ? { ...serverProfile, ...(profile || {}) }
+        : { ...(profile || {}), ...serverProfile };
+      mergedSettings = clientIsNewer
+        ? { ...serverSettings, ...(settings || {}) }
+        : { ...(settings || {}), ...serverSettings };
+
+      // Never let stale profile sync drop earned XP or newer practice streak
+      mergedProfile.xp = Math.max(Number(serverProfile.xp) || 0, Number(profile?.xp) || 0);
+      const serverPracticeMs = toEpochMs(serverProfile.lastPracticeDate);
+      const clientPracticeMs = toEpochMs(profile?.lastPracticeDate);
+      if (serverPracticeMs > clientPracticeMs) {
+        mergedProfile.lastPracticeDate = serverProfile.lastPracticeDate;
+        mergedProfile.streak = Number(serverProfile.streak) || 0;
+      } else if (clientPracticeMs > serverPracticeMs) {
+        mergedProfile.lastPracticeDate = profile.lastPracticeDate;
+        mergedProfile.streak = Number(profile?.streak) || 0;
+      } else {
+        mergedProfile.streak = Math.max(Number(serverProfile.streak) || 0, Number(profile?.streak) || 0);
       }
 
       // Personal records: max-value-wins per exercise per metric
@@ -54,10 +70,12 @@ export async function onRequestPost(context) {
       mergedCustom = unionById(serverCustom, customWorkouts || []);
     }
 
+    const nowIso = new Date().toISOString();
+
     // Upsert user_data
     await env.DB.prepare(`
       INSERT INTO user_data (user_id, profile, settings, personal_records, custom_workouts, updated_at)
-      VALUES (?, ?, ?, ?, ?, datetime('now'))
+      VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_id) DO UPDATE SET
         profile = excluded.profile,
         settings = excluded.settings,
@@ -70,6 +88,7 @@ export async function onRequestPost(context) {
       JSON.stringify(mergedSettings),
       JSON.stringify(mergedPRs),
       JSON.stringify(mergedCustom),
+      nowIso,
     ).run();
 
     // Workout history: insert new sessions (ignore duplicates)
@@ -144,4 +163,13 @@ function unionById(serverArr, clientArr) {
     if (item.id) map.set(item.id, item);
   }
   return Array.from(map.values());
+}
+
+function toEpochMs(value) {
+  if (!value || typeof value !== 'string') return 0;
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)
+    ? `${value.replace(' ', 'T')}Z`
+    : value;
+  const ms = Date.parse(normalized);
+  return Number.isFinite(ms) ? ms : 0;
 }

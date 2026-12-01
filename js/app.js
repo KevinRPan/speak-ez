@@ -32,12 +32,13 @@ import {
   resolveBootRoute,
   isOnboardingComplete,
   markOnboardingComplete,
+  hasLocalProgress,
 } from './utils/onboarding.js';
 import { initViewport } from './ui/viewport.js';
 
 export function init() {
   initViewport();
-  loadAll();
+  const store = loadAll();
   syncAuthFromStorage();
 
   initRouter({
@@ -98,6 +99,7 @@ export function init() {
     authParam,
     authenticated: isAuthenticated(),
     onboardingDone: isOnboardingComplete(),
+    hasLocalData: hasLocalProgress(store),
   });
 
   if (boot.clearUrlAuth) {

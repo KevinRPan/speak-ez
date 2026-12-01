@@ -27,7 +27,7 @@ export async function onRequestGet(context) {
     const bindings = [user.id];
 
     if (since) {
-      historyQuery += ' AND created_at > ?';
+      historyQuery += ' AND datetime(created_at) > datetime(?)';
       bindings.push(since);
     }
 

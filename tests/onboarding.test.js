@@ -921,3 +921,120 @@ test('cold device with an active HttpOnly session cookie auto-bypasses onboardin
   assert.equal(doc.body.classList.contains('chrome-hidden'), false);
   assert.equal(doc.querySelector('.bottom-nav').style.display, '');
 });
+
+test('returning user with existing local workouts and XP auto-bypasses cold-start onboarding without losing progress', async () => {
+  const { doc, storage } = setupMockBrowser();
+  const existingData = {
+    user: {
+      name: 'Kevin',
+      xp: 820,
+      level: 4,
+      streak: 6,
+      lastPracticeDate: new Date().toISOString(),
+      weeklyGoal: 4,
+      createdAt: Date.now() - 86400000 * 10,
+    },
+    history: [
+      {
+        id: 'sess-existing-1',
+        workoutName: 'Executive Readout',
+        completedAt: new Date().toISOString(),
+        totalDuration: 300,
+        setsCompleted: 3,
+        totalSets: 3,
+      },
+    ],
+    personalRecords: { 'exec-readout': { directness: 9 } },
+    customWorkouts: [],
+    trackProgress: { 'exec-comm': { completedSteps: ['step-1'] } },
+    practiceFocus: { courses: {}, pins: [] },
+    settings: { restDuration: 30, soundEnabled: true },
+  };
+  storage.setItem('speakez', JSON.stringify(existingData));
+
+  const { resetAuthState } = await import('../js/utils/auth.js');
+  const { invalidateCache } = await import('../js/utils/storage-local.js');
+  const { getHistory, getUser } = await import('../js/utils/storage.js');
+  const { getCurrentScreen } = await import('../js/lib/router.js');
+  const { init } = await import('../js/app.js');
+
+  resetAuthState();
+  invalidateCache();
+  await init();
+
+  assert.equal(getCurrentScreen(), 'home');
+  assert.equal(storage.getItem(ONBOARDING_STORAGE_KEY), '1');
+  assert.equal(doc.body.classList.contains('chrome-hidden'), false);
+  assert.equal(doc.getElementById('header-xp').textContent, '820 XP');
+  assert.equal(getUser().xp, 820);
+  assert.equal(getHistory().length, 1);
+  assert.equal(getHistory()[0].id, 'sess-existing-1');
+});
+
+test('signing in with pre-existing offline workouts preserves local XP/streak and pushes offline sessions to server', async () => {
+  const pushedPayloads = [];
+  const nowIso = new Date().toISOString();
+  const { doc, storage } = setupMockBrowser({
+    search: '?auth=success',
+    fetchHandler: async (url, opts) => {
+      if (url === '/api/auth/session') {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return { user: { id: 'u-kevin', email: 'kevipan@gmail.com', name: 'Kevin' } };
+          },
+        };
+      }
+      if (String(url).startsWith('/api/sync/pull')) {
+        // Server has an empty or older SQLite-formatted timestamp record
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              updatedAt: '2026-12-01 00:00:00',
+              profile: { xp: 0, streak: 0, lastPracticeDate: null },
+              settings: {},
+              personalRecords: {},
+              history: [],
+              customWorkouts: [],
+            };
+          },
+        };
+      }
+      if (url === '/api/sync/push') {
+        pushedPayloads.push(JSON.parse(opts.body));
+        return { ok: true, status: 200, async json() { return { ok: true }; } };
+      }
+      return { ok: true, status: 200, async json() { return { ok: true }; } };
+    },
+  });
+
+  storage.setItem('speakez', JSON.stringify({
+    user: { name: 'Kevin', xp: 640, level: 3, streak: 5, lastPracticeDate: nowIso, weeklyGoal: 3 },
+    history: [{ id: 'offline-sess-1', workoutName: 'Impromptu Reps', completedAt: nowIso, totalDuration: 180 }],
+    personalRecords: { impromptu: { clarity: 8 } },
+    customWorkouts: [],
+    settings: { restDuration: 30, soundEnabled: true },
+  }));
+
+  const { resetAuthState } = await import('../js/utils/auth.js');
+  const { invalidateCache } = await import('../js/utils/storage-local.js');
+  const { getUser, getHistory } = await import('../js/utils/storage.js');
+  const { init } = await import('../js/app.js');
+
+  resetAuthState();
+  invalidateCache();
+  await init();
+
+  assert.equal(getUser().xp, 640);
+  assert.equal(getUser().streak, 5);
+  assert.equal(getHistory().length, 1);
+  assert.equal(doc.getElementById('header-xp').textContent, '640 XP');
+  assert.equal(pushedPayloads.length, 1);
+  assert.equal(pushedPayloads[0].profile.xp, 640);
+  assert.equal(pushedPayloads[0].history.length, 1);
+  assert.equal(pushedPayloads[0].history[0].id, 'offline-sess-1');
+});
+
