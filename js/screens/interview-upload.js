@@ -1,6 +1,7 @@
 import { navigateTo } from '../lib/router.js';
 import { flowBar, pageHeader } from '../ui/chrome.js';
 import { addInterviewUploadSession, getInterviewUploadSessions } from '../utils/storage.js';
+import { blobToBase64, normalizeMediaMimeType } from '../utils/media-encoding.js';
 
 const DEFAULT_ROLE = 'Senior Staff Data Science interviewer at Anthropic';
 const DEFAULT_SCENARIO = 'Senior-level interview loop with technical and behavioral questions';
@@ -197,13 +198,13 @@ export function renderInterviewUpload(container) {
       showStatus(statusEl, 'Uploading and transcribing...', 'loading');
       resultsEl.innerHTML = '';
 
-      const media = await fileToBase64(file);
+      const media = await blobToBase64(file);
       const response = await fetch('/api/interview-video-feedback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           media,
-          mimeType: file.type || 'video/mp4',
+          mimeType: normalizeMediaMimeType(file.type, 'video/mp4'),
           interviewType,
           interviewRole,
           interviewScenario,
@@ -454,19 +455,6 @@ function showStatus(el, message, kind) {
 function setLoading(button, isLoading) {
   button.disabled = isLoading;
   button.textContent = isLoading ? 'Analyzing...' : 'Transcribe + Evaluate Turn';
-}
-
-function fileToBase64(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = reader.result || '';
-      const base64 = String(result).split(',')[1];
-      resolve(base64);
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
 }
 
 function formatInterviewType(interviewType) {

@@ -51,3 +51,12 @@ export function geminiErrorDetail(errBody) {
   }
   return String(message).replace(/key=[^&\s"]+/gi, 'key=redacted').slice(0, 300);
 }
+
+export function geminiInlineData(mimeType, media) {
+  const cleanMime = String(mimeType ?? '').split(';')[0].trim().toLowerCase() || 'video/webm';
+  const raw = String(media ?? '');
+  const marker = ';base64,';
+  const markerIdx = raw.indexOf(marker);
+  const cleanData = markerIdx !== -1 ? raw.slice(markerIdx + marker.length) : raw;
+  return { mime_type: cleanMime, data: cleanData };
+}

@@ -6,6 +6,7 @@
 import { navigateTo } from '../lib/router.js';
 import { formatInterviewType } from '../utils/storage.js';
 import { recordPracticeSession, normalizeAiScores } from '../utils/practice-log.js';
+import { blobToBase64, normalizeMediaMimeType } from '../utils/media-encoding.js';
 
 let state = null;
 let container = null;
@@ -484,7 +485,7 @@ async function submitAnswer() {
 
   try {
     const base64 = await blobToBase64(recordingBlob);
-    const mimeType = recordingBlob.type || 'audio/webm';
+    const mimeType = normalizeMediaMimeType(recordingBlob.type, 'audio/webm');
 
     // Clean up
     if (recordingBlobUrl) URL.revokeObjectURL(recordingBlobUrl);
@@ -646,18 +647,6 @@ function supportsVideoCapture() {
 function getInitialRecordingKind() {
   const stored = localStorage.getItem('speak_ez_interview_recording_kind');
   return stored === 'video' ? 'video' : 'audio';
-}
-
-function blobToBase64(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const base64 = reader.result.split(',')[1];
-      resolve(base64);
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
-  });
 }
 
 function escapeHtml(str) {

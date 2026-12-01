@@ -7,6 +7,7 @@ import { getScenario } from '../data/scenarios.js';
 import { navigateTo } from '../lib/router.js';
 import { messageReviewMarkup } from '../utils/message-review.js';
 import { recordPracticeSession, normalizeAiScores } from '../utils/practice-log.js';
+import { blobToBase64, normalizeMediaMimeType } from '../utils/media-encoding.js';
 
 // State
 let state = null;
@@ -557,7 +558,7 @@ function stopQaRecording() {
 async function fetchFirstQuestion() {
   try {
     const base64 = await blobToBase64(recordingBlob);
-    const mimeType = recordingBlob.type || 'video/webm';
+    const mimeType = normalizeMediaMimeType(recordingBlob.type, 'video/webm');
 
     const response = await fetch('/api/scenario-qa', {
       method: 'POST',
@@ -603,7 +604,7 @@ async function submitQaResponse() {
 
   try {
     const base64 = await blobToBase64(qaRecordingBlob);
-    const mimeType = qaRecordingBlob.type || 'audio/webm';
+    const mimeType = normalizeMediaMimeType(qaRecordingBlob.type, 'audio/webm');
 
     // Clean up QA recording
     if (qaRecordingBlobUrl) URL.revokeObjectURL(qaRecordingBlobUrl);
@@ -768,18 +769,6 @@ function getSupportedAudioMimeType() {
     if (MediaRecorder.isTypeSupported(type)) return type;
   }
   return '';
-}
-
-function blobToBase64(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const base64 = reader.result.split(',')[1];
-      resolve(base64);
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
-  });
 }
 
 function escapeHtml(str) {

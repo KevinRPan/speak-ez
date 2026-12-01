@@ -9,6 +9,7 @@ import { navigateTo } from '../lib/router.js';
 import { flowBar, pageHeader } from '../ui/chrome.js';
 import { FIELDS, getQuestions, getRandomQuestion } from '../data/interview-questions.js';
 import { recordPracticeSession, normalizeCriterionScores } from '../utils/practice-log.js';
+import { blobToBase64, normalizeMediaMimeType } from '../utils/media-encoding.js';
 
 let state = null;
 let container = null;
@@ -834,8 +835,8 @@ async function handleUploadedRecording(file) {
   render();
 
   try {
-    const media = await fileToBase64(file);
-    const mimeType = file.type || 'video/mp4';
+    const media = await blobToBase64(file);
+    const mimeType = normalizeMediaMimeType(file.type, 'video/mp4');
     state.lastUpload = { media, mimeType };
     await fetchUploadedFeedback(media, mimeType);
   } catch (err) {
@@ -1001,18 +1002,6 @@ function mapVideoFeedbackToDrillFeedback(feedback = {}) {
     improvements: Array.isArray(feedback?.improvements) ? feedback.improvements : [],
     example_reframe: feedback?.rewriteExample || '',
   };
-}
-
-function fileToBase64(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result || '');
-      resolve(result.split(',')[1] || '');
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
 }
 
 export function cleanupInterviewDrill() {
