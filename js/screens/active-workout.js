@@ -12,6 +12,7 @@ import { navigateTo } from '../lib/router.js';
 import { getSettings, loadAll, saveAll } from '../utils/storage.js';
 import { analyzeTranscript, getFillerRateScore, getPaceScore, getPaceLabel, scoreSelfTranscript } from '../utils/transcript-analysis.js';
 import { classifyWorkoutFinish } from '../utils/xp.js';
+import { blobToBase64, normalizeMediaMimeType } from '../utils/media-encoding.js';
 
 let state = null;
 let timerInterval = null;
@@ -607,19 +608,6 @@ function escapeHtml(str) {
   return div.innerHTML;
 }
 
-function blobToBase64(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      // Strip the data URL prefix (e.g. "data:video/webm;base64,")
-      const base64 = reader.result.split(',')[1];
-      resolve(base64);
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
-  });
-}
-
 async function requestReview() {
   flushSelfReviewFromDom();
   if (!recordingBlob || !state) return;
@@ -631,7 +619,7 @@ async function requestReview() {
 
   try {
     const base64 = await blobToBase64(recordingBlob);
-    const mimeType = recordingBlob.type || 'video/webm';
+    const mimeType = normalizeMediaMimeType(recordingBlob.type, 'video/webm');
     const promptText = set.prompt || set.exercise.name;
 
     const feedbackBody = { media: base64, mimeType, prompt: promptText };
@@ -890,7 +878,11 @@ async function startRecording() {
   try {
     recordedChunks = [];
     const mimeType = getSupportedMimeType();
-    const options = mimeType ? { mimeType } : {};
+    const options = {
+      videoBitsPerSecond: 450_000,
+      audioBitsPerSecond: 64_000,
+      ...(mimeType ? { mimeType } : {}),
+    };
     mediaRecorder = new MediaRecorder(mediaStream, options);
     mediaRecorder.ondataavailable = (e) => {
       if (e.data && e.data.size > 0) recordedChunks.push(e.data);

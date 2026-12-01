@@ -9,7 +9,7 @@
  * 3) Generate a dynamic next follow-up question for multi-turn practice
  */
 
-import { geminiAnswerText, geminiErrorDetail, geminiGenerateUrl, geminiRequestBody } from './_gemini.js';
+import { geminiAnswerText, geminiErrorDetail, geminiGenerateUrl, geminiInlineData, geminiRequestBody } from './_gemini.js';
 
 const TRANSCRIBE_PROMPT = `You are a precise transcription engine.
 
@@ -152,7 +152,7 @@ export async function onRequestPost(context) {
       contents: [{
         parts: [
           { text: TRANSCRIBE_PROMPT },
-          { inline_data: { mime_type: mimeType, data: media } },
+          { inline_data: geminiInlineData(mimeType, media) },
         ],
       }],
       generationConfig: {

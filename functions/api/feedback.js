@@ -11,7 +11,7 @@
  * Gemini transcribes and analyzes the spoken response relative to the prompt.
  */
 
-import { geminiAnswerText, geminiErrorDetail, geminiGenerateUrl, geminiRequestBody } from './_gemini.js';
+import { geminiAnswerText, geminiErrorDetail, geminiGenerateUrl, geminiInlineData, geminiRequestBody } from './_gemini.js';
 
 const REVIEW_SYSTEM_PROMPT = `You are a speaking coach reviewing a practice recording. The speaker was responding to this prompt:
 
@@ -106,7 +106,7 @@ export async function onRequestPost(context) {
       contents = [{
         parts: [
           { text: systemText },
-          { inline_data: { mime_type: mimeType, data: media } }
+          { inline_data: geminiInlineData(mimeType, media) }
         ]
       }];
       generationConfig = {

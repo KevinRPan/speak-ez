@@ -9,7 +9,7 @@
  * - Provides final summary feedback when isComplete is true
  */
 
-import { geminiAnswerText, geminiErrorDetail, geminiGenerateUrl, geminiRequestBody } from './_gemini.js';
+import { geminiAnswerText, geminiErrorDetail, geminiGenerateUrl, geminiInlineData, geminiRequestBody } from './_gemini.js';
 
 const QA_SYSTEM_PROMPT = `You are role-playing in a communication practice scenario. Here is the situation:
 
@@ -123,7 +123,7 @@ export async function onRequestPost(context) {
     }
 
     // Add the audio/video recording
-    contextParts.push({ inline_data: { mime_type: mimeType, data: media } });
+    contextParts.push({ inline_data: geminiInlineData(mimeType, media) });
 
     const contents = [{ parts: contextParts }];
 

@@ -8,7 +8,7 @@
  * Gemini role-plays as a tough, constructive interviewer.
  */
 
-import { geminiAnswerText, geminiGenerateUrl, geminiRequestBody } from './_gemini.js';
+import { geminiAnswerText, geminiGenerateUrl, geminiInlineData, geminiRequestBody } from './_gemini.js';
 
 const QA_SYSTEM_PROMPT = `You are an expert interviewer conducting a job interview. Here is the context:
 
@@ -135,7 +135,7 @@ export async function onRequestPost(context) {
     }
 
     if (media && mimeType) {
-      contextParts.push({ inline_data: { mime_type: mimeType, data: media } });
+      contextParts.push({ inline_data: geminiInlineData(mimeType, media) });
     }
 
     const contents = [{ parts: contextParts }];
