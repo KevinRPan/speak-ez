@@ -151,21 +151,16 @@ async function deliverMagicLinkEmail(env, { to, verifyUrl }) {
   const subject = 'Sign in to Speak-EZ';
 
   if (!resendKey && !brevoKey) {
-    return {
-      ok: false,
-      userMessage: 'Email sign-in is not configured yet (RESEND_API_KEY missing). Continue offline or add RESEND_API_KEY.',
-    };
+    console.error('Magic-link email not configured: neither RESEND_API_KEY nor BREVO_API_KEY is set');
+    return { ok: false };
   }
 
-  let resendFailure = null;
   if (resendKey) {
     try {
       const res = await sendViaResend(resendKey, { from, to, subject, text, html });
-      if (res.ok) return res;
-      resendFailure = res.error;
+      if (res.ok) return { ok: true };
       console.error('Resend error:', res.error);
     } catch (err) {
-      resendFailure = err?.message || 'Resend network error';
       console.error('Resend exception:', err);
     }
   }
@@ -174,26 +169,14 @@ async function deliverMagicLinkEmail(env, { to, verifyUrl }) {
     try {
       const brevoFrom = env?.EMAIL_FROM ? from : 'Speak-EZ <speakez-login@kpan.dev>';
       const res = await sendViaBrevo(brevoKey, { from: brevoFrom, to, subject, text, html });
-      if (res.ok) return res;
+      if (res.ok) return { ok: true };
       console.error('Brevo error:', res.error);
     } catch (err) {
       console.error('Brevo exception:', err);
     }
   }
 
-  if (!resendKey && brevoKey) {
-    return {
-      ok: false,
-      userMessage: 'Email delivery failed (legacy Brevo key rejected the send; set RESEND_API_KEY in Cloudflare Pages).',
-    };
-  }
-
-  return {
-    ok: false,
-    userMessage: resendFailure?.includes('403') || resendFailure?.includes('422')
-      ? 'Resend could not deliver to this address yet (verify kpan.dev in Resend or use the account owner email).'
-      : 'Failed to send sign-in email. Please try again or continue offline on this device.',
-  };
+  return { ok: false };
 }
 
 export async function onRequestPost(context) {
@@ -254,10 +237,13 @@ export async function onRequestPost(context) {
       } catch (cleanupErr) {
         console.warn('Failed to roll back unused magic_link token:', cleanupErr);
       }
-      return json({ error: delivery.userMessage || 'Failed to send email' }, 502);
+      return json(
+        { error: 'Unable to send a sign-in link right now. Please sign in with your email and password instead.' },
+        502
+      );
     }
 
-    return json({ ok: true, provider: delivery.provider });
+    return json({ ok: true });
   } catch (err) {
     console.error('send-link error:', err);
     return json({ error: 'Server error' }, 500);
