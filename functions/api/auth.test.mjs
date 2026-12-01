@@ -227,8 +227,7 @@ test('send-link delivers magic link via Resend using login@kpan.dev with plain-t
 
   assert.equal(res.status, 200);
   const body = await res.json();
-  assert.equal(body.ok, true);
-  assert.equal(body.provider, 'resend');
+  assert.deepEqual(body, { ok: true });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, 'https://api.resend.com/emails');
   assert.equal(calls[0].headers.Authorization, 'Bearer re_test_key');
@@ -273,7 +272,7 @@ test('send-link retries via Resend onboarding@resend.dev sandbox when custom sen
   assert.equal(db.tokens.size, 1);
 });
 
-test('send-link rolls back auth_tokens row when email delivery fails so retries never hit rate limit', async () => {
+test('send-link rolls back auth_tokens row on failure and never leaks provider or env-var names to client', async () => {
   const db = createMockDb();
   globalThis.fetch = async () => new Response('Unauthorized', { status: 401 });
 
@@ -288,27 +287,24 @@ test('send-link rolls back auth_tokens row when email delivery fails so retries 
     });
     assert.equal(res.status, 502);
     const data = await res.json();
-    assert.match(data.error, /RESEND_API_KEY/);
+    assert.doesNotMatch(data.error, /RESEND|BREVO|Cloudflare|kpan\.dev|API_KEY/i);
+    assert.match(data.error, /email and password/i);
   }
   assert.equal(db.tokens.size, 0);
 });
 
-test('auth status and password endpoints are publicly accessible through middleware without exposing secrets', async () => {
+test('auth status and password endpoints pass middleware without exposing secrets or provider configuration', async () => {
   const res = await authMiddleware({
     request: new Request('https://speak-ez.pages.dev/api/auth/status'),
-    env: { RESEND_API_KEY: 're_super_secret', BREVO_API_KEY: '' },
+    env: { RESEND_API_KEY: 're_super_secret', BREVO_API_KEY: 'br_secret' },
     data: {},
-    next: () => authStatus({ env: { RESEND_API_KEY: 're_super_secret', BREVO_API_KEY: '' } }),
+    next: () => authStatus({ env: { RESEND_API_KEY: 're_super_secret', BREVO_API_KEY: 'br_secret' } }),
   });
 
   assert.equal(res.status, 200);
   const raw = await res.text();
-  assert.doesNotMatch(raw, /re_super_secret/);
-  const parsed = JSON.parse(raw);
-  assert.equal(parsed.passwordAuthEnabled, true);
-  assert.equal(parsed.resendConfigured, true);
-  assert.equal(parsed.brevoConfigured, false);
-  assert.equal(parsed.activeProvider, 'resend');
+  assert.doesNotMatch(raw, /re_super_secret|br_secret|resend|brevo/i);
+  assert.deepEqual(JSON.parse(raw), { ok: true });
 
   // Ensure /api/auth/password is public in _middleware.js
   let pwReachedNext = false;
