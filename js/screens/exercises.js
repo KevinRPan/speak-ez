@@ -107,9 +107,16 @@ function renderExerciseDetail(container, exercise, goBack) {
 
       <div class="card mb-16">
         <div class="label mb-12">How to practice</div>
+        ${exercise.job ? `<p class="project-job">${exercise.job}</p>` : ''}
         <ul class="instructions-list">
           ${exercise.instructions.map(i => `<li>${i}</li>`).join('')}
         </ul>
+        ${exercise.example ? `
+          <div class="drill-example">
+            <div class="drill-example-label">What a good version looks like</div>
+            <p class="drill-example-text">${exercise.example}</p>
+          </div>
+        ` : ''}
       </div>
 
       ${exercise.tips ? `
