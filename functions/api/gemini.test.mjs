@@ -89,6 +89,38 @@ test('workout review sends the recording to gemini-3.8-flash and ignores thought
   assert.match(prompt, /not_asked/);
 });
 
+test('transcript-only review sends the recording and returns the spoken words', async () => {
+  const calls = captureFetch([{ transcript: 'Um I kept the same line five times.' }]);
+
+  const response = await feedback({
+    request: post('/api/feedback', {
+      transcribeOnly: true,
+      media: 'video-bytes',
+      mimeType: 'video/webm',
+    }),
+    env: { GEMINI_API_KEY: 'test' },
+  });
+
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.transcript, 'Um I kept the same line five times.');
+  assert.equal(data.feedback, undefined);
+  assert.equal(calls.length, 1);
+  assertListeningCall(calls[0], { mimeType: 'video/webm', media: 'video-bytes' });
+  const prompt = calls[0].body.contents[0].parts[0].text;
+  assert.match(prompt, /precise transcription engine/);
+  assert.match(prompt, /Keep filler words/);
+  assert.doesNotMatch(prompt, /speaking coach reviewing/);
+});
+
+test('transcript-only review rejects a request with no recording', async () => {
+  const response = await feedback({
+    request: post('/api/feedback', { transcribeOnly: true }),
+    env: { GEMINI_API_KEY: 'test' },
+  });
+  assert.equal(response.status, 400);
+});
+
 test('interview drill feedback asks for a buried recommendation and a missed question', async () => {
   const calls = captureFetch([{ overall_score: 6, summary: 'Circled the question.' }]);
 

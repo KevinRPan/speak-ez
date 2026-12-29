@@ -207,7 +207,10 @@ function renderCurrentState() {
     renderReady();
     armPreview();
   } else if (phase === 'active') renderActive();
-  else if (phase === 'rating') renderRating();
+  else if (phase === 'rating') {
+    renderRating();
+    transcribeCurrentRecording();
+  }
   else if (phase === 'rest') renderRest();
   else if (phase === 'done') finishWorkout();
 }
@@ -336,7 +339,6 @@ function renderRating() {
   `;
 
   container.onclick = handleRatingClick;
-  bindSelfReview();
 }
 
 // === Tongue Twister Result ===
@@ -517,8 +519,12 @@ function spokenDuration(set) {
   return set.duration || 0;
 }
 
+function currentTranscript(set) {
+  return (set.videoTranscript || set.selfTranscript || set.spokenTranscript || '').trim();
+}
+
 function applySelfReview(set) {
-  const scored = scoreSelfTranscript(set.selfTranscript, spokenDuration(set));
+  const scored = scoreSelfTranscript(currentTranscript(set), spokenDuration(set));
   set.selfReview = scored;
   if (set.aiReviewApplied) return;
   if (!scored) {
@@ -541,50 +547,99 @@ function renderSelfMetrics(set) {
     ? `<span>${analysis.wpm} WPM · ${escapeHtml(getPaceLabel(analysis.wpm))}</span>`
     : '';
   const fpm = analysis.fillersPerMinute != null ? ` · ${analysis.fillersPerMinute}/min` : '';
-  const highlight = analysis.fillerCount > 0
-    ? `<div class="transcript-text">${analysis.highlightedHtml}</div>`
-    : '';
   return `
     <div class="self-review-stats">
       <span>${analysis.fillerCount} filler${analysis.fillerCount === 1 ? '' : 's'}${fpm}</span>
       ${pace}
     </div>
-    ${highlight}
   `;
 }
 
 function renderSelfReview(set) {
   applySelfReview(set);
+  const transcript = currentTranscript(set);
+  const loading = set.transcriptStatus === 'loading';
+  const failed = set.transcriptStatus === 'error' && !transcript;
+  let body = '';
+  if (loading && !transcript) {
+    body = '<p class="self-review-hint">Transcribing from the video…</p>';
+  } else if (transcript) {
+    const highlighted = set.selfReview?.analysis?.fillerCount > 0
+      ? set.selfReview.analysis.highlightedHtml
+      : '';
+    body = `
+      ${highlighted
+        ? `<div class="self-review-transcript transcript-text">${highlighted}</div>`
+        : `<p class="self-review-transcript">${escapeHtml(transcript)}</p>`}
+      ${loading ? '<p class="self-review-hint">Updating from the video…</p>' : ''}
+    `;
+  } else if (failed) {
+    body = '<p class="self-review-hint">Couldn’t transcribe this take.</p>';
+  } else if (!set.recordingUrl) {
+    body = '<p class="self-review-hint">No recording on this take, so there is no transcript.</p>';
+  } else {
+    body = '<p class="self-review-hint">Transcribing from the video…</p>';
+  }
   return `
     <div class="self-review">
-      <div class="self-review-label">${currentJob(set) ? 'Write what you did' : 'Write what you said'}</div>
-      <p class="self-review-hint">${currentJob(set) ? 'Type the words you said. A short note is enough if the drill was mostly face and body.' : 'Type the words you actually said.'}</p>
-      <textarea id="self-transcript" class="form-input" data-self-transcript rows="3"
-        placeholder="${currentJob(set) ? 'Type the words you said, or a short note…' : 'Type the words you actually said…'}">${escapeHtml(set.selfTranscript || '')}</textarea>
+      <div class="self-review-label">What you said</div>
+      ${body}
       <div data-self-metrics>${renderSelfMetrics(set)}</div>
     </div>
   `;
 }
 
-function bindSelfReview() {
-  const box = container?.querySelector('[data-self-transcript]');
-  if (!box) return;
-  box.addEventListener('input', () => {
-    const set = state?.sets?.[state.currentIndex];
-    if (!set || state.phase !== 'rating') return;
-    set.selfTranscript = box.value;
-    applySelfReview(set);
-    const metrics = container.querySelector('[data-self-metrics]');
-    if (metrics) metrics.innerHTML = renderSelfMetrics(set);
-  });
-}
-
-function flushSelfReviewFromDom() {
-  const box = container?.querySelector('[data-self-transcript]');
+async function transcribeCurrentRecording() {
   const set = state?.sets?.[state.currentIndex];
-  if (!box || !set || state.phase !== 'rating') return;
-  set.selfTranscript = box.value;
-  applySelfReview(set);
+  if (!set || state.phase !== 'rating') return;
+  if (!recordingBlob) {
+    if (set.transcriptStatus !== 'error' && set.transcriptStatus !== 'done') {
+      set.transcriptStatus = currentTranscript(set) || !set.recordingUrl ? 'done' : 'error';
+      renderCurrentState();
+    }
+    return;
+  }
+  if (set.videoTranscript || set.transcriptStatus === 'loading' || set.transcriptStatus === 'done' || set.transcriptStatus === 'error') return;
+
+  const setIndex = state.currentIndex;
+  set.transcriptStatus = 'loading';
+  const statusHost = container?.querySelector('.self-review');
+  if (statusHost) {
+    const hint = statusHost.querySelector('.self-review-hint');
+    if (hint && !currentTranscript(set)) hint.textContent = 'Transcribing from the video…';
+  }
+
+  try {
+    const base64 = await blobToBase64(recordingBlob);
+    if (!base64) throw new Error('Empty recording');
+    const mimeType = normalizeMediaMimeType(recordingBlob.type, 'video/webm');
+    const response = await fetch('/api/feedback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ transcribeOnly: true, media: base64, mimeType }),
+    });
+    if (!state || state.currentIndex !== setIndex) return;
+    if (!response.ok) throw new Error('Transcription failed');
+    const data = await response.json();
+    const transcript = typeof data.transcript === 'string' ? data.transcript.trim() : '';
+    const reviewed = state.sets[setIndex];
+    reviewed.videoTranscript = transcript;
+    reviewed.selfTranscript = transcript || reviewed.spokenTranscript || '';
+    reviewed.transcriptStatus = transcript || reviewed.selfTranscript ? 'done' : 'error';
+    applySelfReview(reviewed);
+  } catch {
+    if (!state || state.currentIndex !== setIndex) return;
+    const reviewed = state.sets[setIndex];
+    if (!reviewed.selfTranscript && reviewed.spokenTranscript) {
+      reviewed.selfTranscript = reviewed.spokenTranscript;
+    }
+    reviewed.transcriptStatus = currentTranscript(reviewed) ? 'done' : 'error';
+    applySelfReview(reviewed);
+  }
+
+  if (state && state.currentIndex === setIndex && state.phase === 'rating') {
+    renderCurrentState();
+  }
 }
 
 function renderScoreBar(label, value, maxValue = 10) {
@@ -609,7 +664,6 @@ function escapeHtml(str) {
 }
 
 async function requestReview() {
-  flushSelfReviewFromDom();
   if (!recordingBlob || !state) return;
 
   const setIndex = state.currentIndex;
@@ -657,6 +711,11 @@ async function requestReview() {
       reviewed.aiReviewApplied = true;
       reviewed.feedbackScores = feedbackResult.scores || null;
       reviewed.feedbackTranscript = feedbackResult.transcript || null;
+      if (feedbackResult.transcript) {
+        reviewed.videoTranscript = feedbackResult.transcript;
+        reviewed.selfTranscript = feedbackResult.transcript;
+        reviewed.transcriptStatus = 'done';
+      }
       reviewed.feedbackFillerCount = feedbackResult.filler_count ?? null;
       reviewed.feedbackWpm = feedbackResult.estimated_wpm ?? null;
       reviewed.sessionReaction = feedbackResult.session_reaction || null;
@@ -811,7 +870,7 @@ function finishWorkout() {
   };
 
   const selfTranscripts = state.sets
-    .map(set => (set.selfTranscript || '').trim())
+    .map(set => currentTranscript(set))
     .filter(Boolean);
   if (selfTranscripts.length) session.selfTranscripts = selfTranscripts;
 
@@ -1073,7 +1132,6 @@ async function completeSet() {
   const remaining = Number.isFinite(state.timeLeft) ? Math.max(0, state.timeLeft) : 0;
   set.spokenSeconds = Math.max(1, (set.duration || 0) - remaining);
 
-  // Stop speech recognition and save transcript for tongue twisters
   if (isTongueTwister(set) && recognition) {
     stopSpeechRecognition();
     set.spokenTranscript = (liveTranscript || finalTranscript).trim();
@@ -1170,7 +1228,6 @@ async function handleActiveClick(e) {
 }
 
 function handleRatingClick(e) {
-  flushSelfReviewFromDom();
   const action = e.target.closest('[data-action]');
   if (!action) return;
   const type = action.dataset.action;

@@ -2476,6 +2476,14 @@ body.chrome-hidden .screen-container:has(.fills-viewport) {
   margin-bottom: 10px;
 }
 
+.self-review-transcript {
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: var(--text);
+  margin: 0;
+  white-space: pre-wrap;
+}
+
 .self-review-stats {
   display: flex;
   flex-wrap: wrap;
