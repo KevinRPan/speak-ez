@@ -207,7 +207,10 @@ function renderCurrentState() {
     renderReady();
     armPreview();
   } else if (phase === 'active') renderActive();
-  else if (phase === 'rating') renderRating();
+  else if (phase === 'rating') {
+    renderRating();
+    transcribeCurrentRecording();
+  }
   else if (phase === 'rest') renderRest();
   else if (phase === 'done') finishWorkout();
 }
@@ -307,7 +310,7 @@ function renderRating() {
     <div class="screen rep-screen">
       <div class="rep-bar">
         <span class="rep-kicker rep-kicker-inline">${sessionFlowLabel()}</span>
-        <span class="rep-name" style="margin: 0;">${escapeHtml(set.exercise.name)}</span>
+        <span class="rep-name" style="margin: 0;">${escapeHtml(repTitle(set))}</span>
       </div>
       <div class="rep-body">
         <div class="rep-stage rep-stage-start">
@@ -336,7 +339,6 @@ function renderRating() {
   `;
 
   container.onclick = handleRatingClick;
-  bindSelfReview();
 }
 
 // === Tongue Twister Result ===
@@ -387,9 +389,9 @@ function renderFeedbackSection(set) {
     return `
       <div class="ai-review-section">
         <button class="btn btn-secondary btn-block" data-action="request-review">
-          ✨ Review My Answer
+          ✨ ${currentJob(set) ? 'Review this rep' : 'Review My Answer'}
         </button>
-        <div class="ai-review-hint">Get AI feedback — the answer, the recommendation, the caveats</div>
+        <div class="ai-review-hint">${escapeHtml(reviewHint(set))}</div>
       </div>
     `;
   }
@@ -517,8 +519,12 @@ function spokenDuration(set) {
   return set.duration || 0;
 }
 
+function currentTranscript(set) {
+  return (set.videoTranscript || set.selfTranscript || set.spokenTranscript || '').trim();
+}
+
 function applySelfReview(set) {
-  const scored = scoreSelfTranscript(set.selfTranscript, spokenDuration(set));
+  const scored = scoreSelfTranscript(currentTranscript(set), spokenDuration(set));
   set.selfReview = scored;
   if (set.aiReviewApplied) return;
   if (!scored) {
@@ -541,50 +547,99 @@ function renderSelfMetrics(set) {
     ? `<span>${analysis.wpm} WPM · ${escapeHtml(getPaceLabel(analysis.wpm))}</span>`
     : '';
   const fpm = analysis.fillersPerMinute != null ? ` · ${analysis.fillersPerMinute}/min` : '';
-  const highlight = analysis.fillerCount > 0
-    ? `<div class="transcript-text">${analysis.highlightedHtml}</div>`
-    : '';
   return `
     <div class="self-review-stats">
       <span>${analysis.fillerCount} filler${analysis.fillerCount === 1 ? '' : 's'}${fpm}</span>
       ${pace}
     </div>
-    ${highlight}
   `;
 }
 
 function renderSelfReview(set) {
   applySelfReview(set);
+  const transcript = currentTranscript(set);
+  const loading = set.transcriptStatus === 'loading';
+  const failed = set.transcriptStatus === 'error' && !transcript;
+  let body = '';
+  if (loading && !transcript) {
+    body = '<p class="self-review-hint">Transcribing from the video…</p>';
+  } else if (transcript) {
+    const highlighted = set.selfReview?.analysis?.fillerCount > 0
+      ? set.selfReview.analysis.highlightedHtml
+      : '';
+    body = `
+      ${highlighted
+        ? `<div class="self-review-transcript transcript-text">${highlighted}</div>`
+        : `<p class="self-review-transcript">${escapeHtml(transcript)}</p>`}
+      ${loading ? '<p class="self-review-hint">Updating from the video…</p>' : ''}
+    `;
+  } else if (failed) {
+    body = '<p class="self-review-hint">Couldn’t transcribe this take.</p>';
+  } else if (!set.recordingUrl) {
+    body = '<p class="self-review-hint">No recording on this take, so there is no transcript.</p>';
+  } else {
+    body = '<p class="self-review-hint">Transcribing from the video…</p>';
+  }
   return `
     <div class="self-review">
-      <div class="self-review-label">Write what you said</div>
-      <p class="self-review-hint">Type the words you actually said.</p>
-      <textarea id="self-transcript" class="form-input" data-self-transcript rows="3"
-        placeholder="Type the words you actually said…">${escapeHtml(set.selfTranscript || '')}</textarea>
+      <div class="self-review-label">What you said</div>
+      ${body}
       <div data-self-metrics>${renderSelfMetrics(set)}</div>
     </div>
   `;
 }
 
-function bindSelfReview() {
-  const box = container?.querySelector('[data-self-transcript]');
-  if (!box) return;
-  box.addEventListener('input', () => {
-    const set = state?.sets?.[state.currentIndex];
-    if (!set || state.phase !== 'rating') return;
-    set.selfTranscript = box.value;
-    applySelfReview(set);
-    const metrics = container.querySelector('[data-self-metrics]');
-    if (metrics) metrics.innerHTML = renderSelfMetrics(set);
-  });
-}
-
-function flushSelfReviewFromDom() {
-  const box = container?.querySelector('[data-self-transcript]');
+async function transcribeCurrentRecording() {
   const set = state?.sets?.[state.currentIndex];
-  if (!box || !set || state.phase !== 'rating') return;
-  set.selfTranscript = box.value;
-  applySelfReview(set);
+  if (!set || state.phase !== 'rating') return;
+  if (!recordingBlob) {
+    if (set.transcriptStatus !== 'error' && set.transcriptStatus !== 'done') {
+      set.transcriptStatus = currentTranscript(set) || !set.recordingUrl ? 'done' : 'error';
+      renderCurrentState();
+    }
+    return;
+  }
+  if (set.videoTranscript || set.transcriptStatus === 'loading' || set.transcriptStatus === 'done' || set.transcriptStatus === 'error') return;
+
+  const setIndex = state.currentIndex;
+  set.transcriptStatus = 'loading';
+  const statusHost = container?.querySelector('.self-review');
+  if (statusHost) {
+    const hint = statusHost.querySelector('.self-review-hint');
+    if (hint && !currentTranscript(set)) hint.textContent = 'Transcribing from the video…';
+  }
+
+  try {
+    const base64 = await blobToBase64(recordingBlob);
+    if (!base64) throw new Error('Empty recording');
+    const mimeType = normalizeMediaMimeType(recordingBlob.type, 'video/webm');
+    const response = await fetch('/api/feedback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ transcribeOnly: true, media: base64, mimeType }),
+    });
+    if (!state || state.currentIndex !== setIndex) return;
+    if (!response.ok) throw new Error('Transcription failed');
+    const data = await response.json();
+    const transcript = typeof data.transcript === 'string' ? data.transcript.trim() : '';
+    const reviewed = state.sets[setIndex];
+    reviewed.videoTranscript = transcript;
+    reviewed.selfTranscript = transcript || reviewed.spokenTranscript || '';
+    reviewed.transcriptStatus = transcript || reviewed.selfTranscript ? 'done' : 'error';
+    applySelfReview(reviewed);
+  } catch {
+    if (!state || state.currentIndex !== setIndex) return;
+    const reviewed = state.sets[setIndex];
+    if (!reviewed.selfTranscript && reviewed.spokenTranscript) {
+      reviewed.selfTranscript = reviewed.spokenTranscript;
+    }
+    reviewed.transcriptStatus = currentTranscript(reviewed) ? 'done' : 'error';
+    applySelfReview(reviewed);
+  }
+
+  if (state && state.currentIndex === setIndex && state.phase === 'rating') {
+    renderCurrentState();
+  }
 }
 
 function renderScoreBar(label, value, maxValue = 10) {
@@ -609,7 +664,6 @@ function escapeHtml(str) {
 }
 
 async function requestReview() {
-  flushSelfReviewFromDom();
   if (!recordingBlob || !state) return;
 
   const setIndex = state.currentIndex;
@@ -657,6 +711,11 @@ async function requestReview() {
       reviewed.aiReviewApplied = true;
       reviewed.feedbackScores = feedbackResult.scores || null;
       reviewed.feedbackTranscript = feedbackResult.transcript || null;
+      if (feedbackResult.transcript) {
+        reviewed.videoTranscript = feedbackResult.transcript;
+        reviewed.selfTranscript = feedbackResult.transcript;
+        reviewed.transcriptStatus = 'done';
+      }
       reviewed.feedbackFillerCount = feedbackResult.filler_count ?? null;
       reviewed.feedbackWpm = feedbackResult.estimated_wpm ?? null;
       reviewed.sessionReaction = feedbackResult.session_reaction || null;
@@ -811,7 +870,7 @@ function finishWorkout() {
   };
 
   const selfTranscripts = state.sets
-    .map(set => (set.selfTranscript || '').trim())
+    .map(set => currentTranscript(set))
     .filter(Boolean);
   if (selfTranscripts.length) session.selfTranscripts = selfTranscripts;
 
@@ -1073,7 +1132,6 @@ async function completeSet() {
   const remaining = Number.isFinite(state.timeLeft) ? Math.max(0, state.timeLeft) : 0;
   set.spokenSeconds = Math.max(1, (set.duration || 0) - remaining);
 
-  // Stop speech recognition and save transcript for tongue twisters
   if (isTongueTwister(set) && recognition) {
     stopSpeechRecognition();
     set.spokenTranscript = (liveTranscript || finalTranscript).trim();
@@ -1170,7 +1228,6 @@ async function handleActiveClick(e) {
 }
 
 function handleRatingClick(e) {
-  flushSelfReviewFromDom();
   const action = e.target.closest('[data-action]');
   if (!action) return;
   const type = action.dataset.action;
@@ -1274,17 +1331,42 @@ function renderRepBar(progress) {
 function renderFocus(set, { shuffle = false } = {}) {
   const shuffleLabel = set.exercise?.workplaceSetup ? 'New topic' : 'New prompt';
   const work = workplaceLine();
-  const steps = set.exercise?.instructions || [];
+  const steps = currentInstructions(set);
+  const job = currentJob(set);
   const body = set.prompt
     ? `<div class="rep-prompt-text${set.prompt.includes('\n') ? ' is-brief' : ''}">${escapeHtml(set.prompt)}</div>`
     : `<ol class="rep-steps">${steps.map(step => `<li>${escapeHtml(step)}</li>`).join('')}</ol>`;
   return `
-    <div class="rep-name">${escapeHtml(set.exercise.name)} · Set ${set.setNumber} of ${set.totalSets}</div>
+    <div class="rep-name">${escapeHtml(repTitle(set))} · Set ${set.setNumber} of ${set.totalSets}</div>
     ${work}
     ${body}
+    ${job ? `<p class="rep-job">${escapeHtml(job)}</p>` : ''}
     ${shuffle ? renderShapeChips(set) : renderShapeLine(set)}
     ${shuffle && set.prompt ? `<button type="button" class="btn btn-ghost btn-sm rep-skip" data-action="new-prompt">${shuffleLabel}</button>` : ''}
   `;
+}
+
+function currentJob(set) {
+  return state.trackContext?.job || set.exercise?.job || '';
+}
+
+function currentExample(set) {
+  return state.trackContext?.example || set.exercise?.example || '';
+}
+
+function currentInstructions(set) {
+  return state.trackContext?.instructions || set.exercise?.instructions || [];
+}
+
+function repTitle(set) {
+  return state.trackContext ? state.workout.name : set.exercise.name;
+}
+
+function reviewHint(set) {
+  if (currentJob(set)) {
+    return 'Get AI feedback on the feeling, the character, and whether it was easy to follow';
+  }
+  return 'Get AI feedback — the answer, the recommendation, the caveats';
 }
 
 function workplaceLine() {
@@ -1327,8 +1409,10 @@ function renderShapeChips(set) {
 
 function renderHow(set, { interactive }) {
   const exercise = set.exercise || {};
-  const instructions = exercise.instructions || [];
+  const instructions = currentInstructions(set);
   const tips = exercise.tips || '';
+  const example = currentExample(set);
+  const job = currentJob(set);
   const shapes = exercise.structures || [];
   const work = interactive && exercise.workplaceSetup ? renderWorkplaceSetup() : '';
   const shapeBlock = shapes.length
@@ -1337,11 +1421,18 @@ function renderHow(set, { interactive }) {
   return `
     <div class="rep-sheet" id="rep-sheet" ${howOpen ? '' : 'hidden'}>
       ${work}
+      ${job ? `<p class="rep-job is-sheet">${escapeHtml(job)}</p>` : ''}
       ${shapeBlock}
       ${instructions.length && set.prompt ? `
         <ul class="instructions-list">
           ${instructions.map(step => `<li>${escapeHtml(step)}</li>`).join('')}
         </ul>
+      ` : ''}
+      ${example ? `
+        <div class="drill-example">
+          <div class="drill-example-label">What a good version looks like</div>
+          <p class="drill-example-text">${escapeHtml(example)}</p>
+        </div>
       ` : ''}
       ${tips ? `
         <div class="tips-callout">
@@ -1349,7 +1440,7 @@ function renderHow(set, { interactive }) {
           <div class="tips-callout-text">${escapeHtml(tips)}</div>
         </div>
       ` : ''}
-      ${!work && !shapeBlock && !instructions.length && !tips ? `
+      ${!work && !shapeBlock && !job && !example && !instructions.length && !tips ? `
         <p class="rep-note">Say the prompt out loud. Stop when the thought has landed.</p>
       ` : ''}
     </div>

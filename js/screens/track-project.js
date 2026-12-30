@@ -5,6 +5,7 @@
  */
 
 import { getTrackProject, buildProjectWorkout } from '../data/tracks.js';
+import { getExercise } from '../data/exercises.js';
 import { getProjectProgress, getChecklistStats, getMonitorAreas } from '../utils/track-progress.js';
 import { touchCourse } from '../utils/practice-focus.js';
 import { navigateTo } from '../lib/router.js';
@@ -23,6 +24,11 @@ export function renderTrackProject(container, data = {}) {
   const done = repsDone >= project.repsRequired;
   const checklistStats = getChecklistStats(project, progress);
   const monitor = getMonitorAreas(project, progress);
+  const exercise = getExercise(project.exerciseId);
+  const job = project.job || exercise?.job || '';
+  const example = project.example || exercise?.example || '';
+  const steps = project.instructions || exercise?.instructions || [];
+  const startLabel = done ? 'Practice Again' : `Start Rep ${repsDone + 1} of ${project.repsRequired}`;
 
   container.innerHTML = `
     <div class="screen">
@@ -49,6 +55,27 @@ export function renderTrackProject(container, data = {}) {
         <div class="label mb-8">Objective</div>
         <div class="project-objective">${project.objective}</div>
       </div>
+
+      ${job || example ? `
+        <div class="card mb-16">
+          <div class="label mb-8">How to do this</div>
+          ${job ? `<p class="project-job">${job}</p>` : ''}
+          ${steps.length ? `
+            <ol class="project-steps">
+              ${steps.map(step => `<li>${step}</li>`).join('')}
+            </ol>
+          ` : ''}
+          ${example ? `
+            <div class="drill-example">
+              <div class="drill-example-label">What a good version looks like</div>
+              <p class="drill-example-text">${example}</p>
+            </div>
+          ` : ''}
+        </div>
+        <button class="btn btn-primary btn-lg btn-block mb-16" id="start-rep-btn">
+          ${startLabel}
+        </button>
+      ` : ''}
 
       <!-- Rep checklist -->
       <div class="card mb-16">
@@ -120,9 +147,11 @@ export function renderTrackProject(container, data = {}) {
         </ul>
       </div>
 
-      <button class="btn btn-primary btn-lg btn-block" id="start-rep-btn">
-        ${done ? 'Practice Again' : `Start Rep ${repsDone + 1} of ${project.repsRequired}`}
-      </button>
+      ${job || example ? '' : `
+        <button class="btn btn-primary btn-lg btn-block" id="start-rep-btn">
+          ${startLabel}
+        </button>
+      `}
     </div>
   `;
 
@@ -139,6 +168,9 @@ export function renderTrackProject(container, data = {}) {
         projectId: project.id,
         prompts: project.prompts || null,
         coaching: project.coaching || null,
+        job: project.job || exercise?.job || null,
+        example: project.example || exercise?.example || null,
+        instructions: project.instructions || null,
       },
     });
   });

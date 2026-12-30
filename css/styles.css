@@ -1135,6 +1135,63 @@ body.chrome-hidden .screen-container:has(.fills-viewport) {
   color: var(--text-secondary);
 }
 
+.rep-job {
+  margin-top: 10px;
+  font-size: 0.95rem;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rep-job.is-sheet {
+  margin: 0 0 12px;
+  font-size: 0.92rem;
+  color: var(--text);
+}
+
+.project-job {
+  font-size: 0.95rem;
+  line-height: 1.45;
+  color: var(--text);
+  margin-bottom: 12px;
+}
+
+.project-steps {
+  margin: 0 0 12px 1.1rem;
+  padding: 0;
+}
+
+.project-steps li {
+  padding: 5px 0;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.drill-example {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  text-align: left;
+}
+
+.drill-example-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+  margin-bottom: 6px;
+}
+
+.drill-example-text {
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
 .rep-heard {
   margin-top: 16px;
   font-size: 0.95rem;
@@ -2417,6 +2474,14 @@ body.chrome-hidden .screen-container:has(.fills-viewport) {
   color: var(--text-tertiary);
   line-height: 1.4;
   margin-bottom: 10px;
+}
+
+.self-review-transcript {
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: var(--text);
+  margin: 0;
+  white-space: pre-wrap;
 }
 
 .self-review-stats {

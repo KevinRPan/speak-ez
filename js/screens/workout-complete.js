@@ -175,7 +175,7 @@ export function renderWorkoutComplete(container, data = {}) {
 
         ${Array.isArray(session.selfTranscripts) && session.selfTranscripts.length ? `
           <div class="card mb-16">
-            <div class="label mb-12">What you wrote</div>
+            <div class="label mb-12">What you said</div>
             ${session.selfTranscripts.map(text => `<p class="self-review-saved">${escapeHtml(text)}</p>`).join('')}
           </div>
         ` : ''}

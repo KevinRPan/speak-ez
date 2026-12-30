@@ -3,9 +3,10 @@
  *
  * Route: POST /api/feedback
  *
- * Supports two modes:
+ * Supports three modes:
  * 1. Text-only: { prompt } → simple text response
  * 2. Audio/video review: { prompt, media, mimeType } → structured feedback JSON
+ * 3. Transcript only: { transcribeOnly: true, media, mimeType } → { transcript }
  *
  * The media field is base64-encoded audio/video from a recording.
  * Gemini transcribes and analyzes the spoken response relative to the prompt.
@@ -57,6 +58,22 @@ Judge what they said, not only how fluently they said it.
 
 Important: scores must be integers 1-10. Keep strengths and improvements to 2-3 items each.`;
 
+const TRANSCRIBE_PROMPT = `You are a precise transcription engine.
+
+Transcribe the spoken content from the provided media file.
+
+Return ONLY valid JSON using this exact shape:
+{
+  "transcript": "<full transcript text>"
+}
+
+Rules:
+- Do not summarize; transcribe the actual words spoken.
+- Keep filler words if they were spoken (um, uh, like, you know, etc.).
+- If a segment is unclear, mark it as [inaudible].
+- If nobody speaks, return an empty transcript.
+- Keep output as raw JSON only.`;
+
 export async function onRequestPost(context) {
   const { request, env } = context;
 
@@ -78,9 +95,18 @@ export async function onRequestPost(context) {
     }
 
     const body = await request.json();
-    const { prompt, media, mimeType, interviewContext, coachContext } = body;
+    const { prompt, media, mimeType, interviewContext, coachContext, transcribeOnly } = body;
+    const isTranscribeOnly = transcribeOnly === true;
+    const isMediaReview = media && mimeType;
 
-    if (!prompt) {
+    if (isTranscribeOnly && !isMediaReview) {
+      return new Response(
+        JSON.stringify({ error: 'Missing recording' }),
+        { status: 400, headers: jsonHeaders }
+      );
+    }
+
+    if (!isTranscribeOnly && !prompt) {
       return new Response(
         JSON.stringify({ error: 'Missing prompt' }),
         { status: 400, headers: jsonHeaders }
@@ -88,11 +114,22 @@ export async function onRequestPost(context) {
     }
 
     // Build Gemini request based on mode
-    const isMediaReview = media && mimeType;
     let contents;
     let generationConfig;
 
-    if (isMediaReview) {
+    if (isTranscribeOnly) {
+      contents = [{
+        parts: [
+          { text: TRANSCRIBE_PROMPT },
+          { inline_data: geminiInlineData(mimeType, media) }
+        ]
+      }];
+      generationConfig = {
+        maxOutputTokens: 1600,
+        temperature: 0.2,
+        responseMimeType: 'application/json'
+      };
+    } else if (isMediaReview) {
       // Multimodal: analyze recording + prompt context
       let systemText = REVIEW_SYSTEM_PROMPT.replace('{{PROMPT}}', prompt);
       if (typeof coachContext === 'string' && coachContext.trim()) {
@@ -131,10 +168,6 @@ export async function onRequestPost(context) {
       body: JSON.stringify(geminiRequestBody(contents, generationConfig)),
     });
 
-    // Follow-up: the Gemini project behind GEMINI_API_KEY is out of prepay
-    // credits, so review calls fail with HTTP 402 ("Your prepayment credits
-    // are depleted") until someone buys credits at https://ai.studio/projects.
-    // The rating screen takes a written transcript until that balance is positive.
     if (!geminiResponse.ok) {
       const errBody = await geminiResponse.text();
       console.error('Gemini API returned error:', geminiResponse.status, errBody);
@@ -146,6 +179,22 @@ export async function onRequestPost(context) {
 
     const geminiData = await geminiResponse.json();
     const text = geminiAnswerText(geminiData);
+
+    if (isTranscribeOnly) {
+      try {
+        const parsed = JSON.parse(text);
+        const transcript = typeof parsed?.transcript === 'string' ? parsed.transcript.trim() : '';
+        return new Response(
+          JSON.stringify({ transcript }),
+          { status: 200, headers: jsonHeaders }
+        );
+      } catch {
+        return new Response(
+          JSON.stringify({ transcript: String(text || '').trim() }),
+          { status: 200, headers: jsonHeaders }
+        );
+      }
+    }
 
     if (isMediaReview) {
       // Parse structured feedback JSON
